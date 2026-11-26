@@ -1,0 +1,29 @@
+**Project Update & Revision Notes – Slate**
+
+The overall UI is showing improvement, though it still needs further refinement alongside several critical bug fixes and new feature implementations. Please implement the following updates:
+
+---
+
+### 1. Branding & UI/UX Improvements
+
+* **Platform Name:** Change the platform title strictly to **Slate** (remove "Slate LMS" or "Learning Management System").
+* **Visual Polish & Theme:** Refine the overall UI theme to look like a more cohesive, modern, and professional LMS.
+* **Interactive Feedback:** Improve micro-interactions across the portal, specifically adding smoother and more consistent hover effects on buttons, cards, and navigation elements.
+
+### 2. Bug Fixes & Core Functionalities
+
+* **AI Detection on PDF Uploads:** Fix the AI detection pipeline for uploaded PDFs. Currently, PDF files upload successfully, but the AI detection scan fails to trigger/process them.
+* **Live Session Full-Screen Mode:** Add a full-screen toggle option within the Live Session interface so users can expand the session view.
+
+### 3. Role-Based Access Control: HOD Complaint Portal
+
+* **Student Portal:** Restrict the "Complaint to HOD" submission form exclusively to the **Student** portal. Remove this submission option from the HOD's own dashboard.
+* **HOD Portal:** Create/configure a dedicated view inside the **HOD** portal to receive and review all complaints submitted by students.
+* **Strict Privacy:** Ensure **only** the HOD has access to view these submitted complaints. Admins, teachers, and other roles must not have access to this complaint inbox.
+
+### 4. Subject-Wise Attendance & Admit Card Generation
+
+* **Individual Subject Attendance:** Structure the attendance module so that attendance is tracked and displayed separately for each enrolled subject (e.g., if a student is enrolled in four subjects, show four distinct attendance records).
+* **Attendance-Based Admit Card Filtering:** Link the Admit Card PDF generator directly to subject-wise attendance thresholds:
+* If a student's attendance falls short of the required percentage in a specific subject (e.g., 60% in Mathematics), **exclude** that specific subject from their generated Admit Card PDF.
+* All other subjects where the student meets the attendance requirement should still appear normally on the printed admit card.

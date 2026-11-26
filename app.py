@@ -1,0 +1,2237 @@
+"""
+FastAPI Backend Application for Slate.
+Handles:
+- Complete Authentication (Login, Sign-Up, Logout) & Centralized Role-Based Access Control (RBAC)
+- Virtual Online Classroom & Real-Time Classes with Admin & HOD Universal Monitoring
+- File-Based AI Document & Assignment Detection (PDF, DOCX, DOC, TXT)
+- Semester Course Enrollment & Issuance Management (Administrator Controlled)
+- Subject-Wise Attendance & Admit Card PDF Generation with HOD Eligibility Overrides
+- Preserved Core Modules: Weekly Course Modules, Grading, CR Governance, Confidential Complaints to HOD, Transcripts, Fee Ledger
+"""
+import os
+import io
+import json
+import uuid
+import sqlite3
+from typing import Optional, Dict, Any, List
+from datetime import datetime, timedelta
+
+from fastapi import FastAPI, HTTPException, Depends, Query, Request, status, UploadFile, File, Form, Header
+from fastapi.responses import HTMLResponse, JSONResponse, FileResponse, Response
+from fastapi.staticfiles import StaticFiles
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+
+from reportlab.lib import colors
+from reportlab.lib.pagesizes import letter
+from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
+
+import database
+from database import hash_password
+from ai_engine import extract_text_from_file, analyze_text_for_ai, create_sample_files
+
+app = FastAPI(title="Slate", version="4.0.0")
+
+# Enable CORS
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+STATIC_DIR = os.path.join(BASE_DIR, "static")
+TEMPLATES_DIR = os.path.join(BASE_DIR, "templates")
+UPLOADS_DIR = os.path.join(BASE_DIR, "uploads")
+SUBMISSIONS_DIR = os.path.join(UPLOADS_DIR, "submissions")
+SAMPLES_DIR = os.path.join(UPLOADS_DIR, "samples")
+
+os.makedirs(STATIC_DIR, exist_ok=True)
+os.makedirs(os.path.join(STATIC_DIR, "css"), exist_ok=True)
+os.makedirs(os.path.join(STATIC_DIR, "js"), exist_ok=True)
+os.makedirs(TEMPLATES_DIR, exist_ok=True)
+os.makedirs(UPLOADS_DIR, exist_ok=True)
+os.makedirs(SUBMISSIONS_DIR, exist_ok=True)
+os.makedirs(SAMPLES_DIR, exist_ok=True)
+
+# Generate sample files for instant UI testing
+create_sample_files(SAMPLES_DIR)
+
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+app.mount("/uploads", StaticFiles(directory=UPLOADS_DIR), name="uploads")
+
+# Active demo user fallback session
+CURRENT_SESSION = {
+    "user_id": 1 # Defaults to student Bilal Ahmed
+}
+
+# -------------------------------------------------------------
+# Authentication & Centralized RBAC Dependencies
+# -------------------------------------------------------------
+def get_current_user(request: Request = None, authorization: Optional[str] = Header(None)) -> dict:
+    """
+    Validates user session using token in Authorization header, cookie, or fallback active persona.
+    """
+    token = None
+    if authorization and authorization.startswith("Bearer "):
+        token = authorization.split(" ")[1]
+    elif request and "slate_token" in request.cookies:
+        token = request.cookies.get("slate_token")
+
+    conn = database.get_db()
+    cursor = conn.cursor()
+
+    user = None
+    if token:
+        cursor.execute("""
+            SELECT u.* FROM users u
+            JOIN sessions s ON u.id = s.user_id
+            WHERE s.token = ? AND s.expires_at > CURRENT_TIMESTAMP
+        """, (token,))
+        user = cursor.fetchone()
+
+    # Fallback to active demo session
+    if not user and CURRENT_SESSION.get("user_id"):
+        cursor.execute("SELECT * FROM users WHERE id = ?", (CURRENT_SESSION["user_id"],))
+        user = cursor.fetchone()
+
+    conn.close()
+
+    if not user:
+        raise HTTPException(status_code=401, detail="Authentication required. Please log in.")
+    return dict(user)
+
+def require_role(allowed_roles: List[str]):
+    """
+    Centralized backend Role-Based Access Control decorator/dependency.
+    Enforces authorization on backend endpoints.
+    """
+    def role_checker(user: dict = Depends(get_current_user)):
+        user_role = user.get("role")
+        is_cr = user.get("is_cr") == 1
+        
+        # If 'cr' is in allowed roles and user is CR
+        if 'cr' in allowed_roles and is_cr:
+            return user
+        
+        if user_role not in allowed_roles:
+            raise HTTPException(
+                status_code=403, 
+                detail=f"Access Denied: Role '{user_role.upper()}' is not authorized to access this resource."
+            )
+        return user
+    return role_checker
+
+# -------------------------------------------------------------
+# Pydantic Request Models
+# -------------------------------------------------------------
+class LoginRequest(BaseModel):
+    identifier: str
+    password: str
+
+class SignupRequest(BaseModel):
+    identifier: str
+    email: str
+    password: str
+    full_name: str
+    role: str = "student" # 'student', 'teacher'
+    department: str = "Computer Science & IT"
+    section: Optional[str] = "CS-5A"
+    phone: Optional[str] = None
+
+class SwitchRoleRequest(BaseModel):
+    role_or_id: str
+
+class GradeSubmissionRequest(BaseModel):
+    marks: float
+    feedback: str
+
+class CreateAssignmentRequest(BaseModel):
+    course_id: int
+    title: str
+    description: str
+    max_marks: int = 100
+    ai_threshold_pct: int = 20
+    due_date: str
+    attachment_name: Optional[str] = "Assignment_Brief.pdf"
+
+class CreateModuleRequest(BaseModel):
+    course_id: int
+    week_number: int
+    title: str
+    description: str
+    resource_title: str
+    resource_type: str = "pdf"
+    resource_file: str
+
+class CreateAnnouncementRequest(BaseModel):
+    course_id: Optional[int] = None
+    title: str
+    content: str
+    target_scope: str = "Course"
+
+class CreateComplaintRequest(BaseModel):
+    category: str
+    subject: str
+    description: str
+    is_confidential: bool = False
+
+class ResolveComplaintRequest(BaseModel):
+    status: str
+    hod_remarks: str
+
+class ToggleCRRequest(BaseModel):
+    student_id: int
+    is_cr: bool
+
+class UpdateProfileRequest(BaseModel):
+    phone: Optional[str] = None
+    office_room: Optional[str] = None
+    office_hours: Optional[str] = None
+    bio: Optional[str] = None
+
+class CreateClassRequest(BaseModel):
+    course_id: int
+    title: str
+    description: Optional[str] = ""
+    scheduled_time: str
+    is_immediate: bool = True
+
+class SendClassMessageRequest(BaseModel):
+    message: str
+
+class UpdateEnrollmentSettingsRequest(BaseModel):
+    semester_name: str
+    start_date: str
+    end_date: str
+    is_enabled: bool
+    announcement_notes: Optional[str] = ""
+
+class CreateOfferedCourseRequest(BaseModel):
+    code: str
+    title: str
+    department: str
+    credit_hours: int
+    semester: int
+    teacher_name: str
+    description: str
+
+class EnrollCourseRequest(BaseModel):
+    offered_course_id: int
+
+class UpdateAdmitCardSettingsRequest(BaseModel):
+    exam_type: str # 'midterm' or 'final'
+    is_issued: bool
+
+class GrantAdmitCardOverrideRequest(BaseModel):
+    student_id: int
+    exam_type: str # 'midterm', 'final', 'both'
+    course_id: Optional[int] = None
+    override_attendance: bool = True
+    override_fee: bool = False
+    reason: str
+
+class UpdateAttendanceRequest(BaseModel):
+    enrollment_id: int
+    classes_held: Optional[int] = None
+    classes_attended: Optional[int] = None
+    attendance_pct: Optional[int] = None
+
+# -------------------------------------------------------------
+# Base Single-Page App HTML Route
+# -------------------------------------------------------------
+@app.get("/", response_class=HTMLResponse)
+async def serve_index():
+    index_file = os.path.join(TEMPLATES_DIR, "index.html")
+    if os.path.exists(index_file):
+        with open(index_file, "r", encoding="utf-8") as f:
+            return f.read()
+    return "<h1>Slate is loading...</h1>"
+
+# -------------------------------------------------------------
+# 1. AUTHENTICATION & AUTHORIZATION ENDPOINTS
+# -------------------------------------------------------------
+@app.post("/api/auth/login")
+def login(req: LoginRequest):
+    conn = database.get_db()
+    cursor = conn.cursor()
+
+    req_ident = req.identifier.strip().lower()
+    hashed_input = hash_password(req.password)
+
+    cursor.execute("""
+        SELECT * FROM users 
+        WHERE (LOWER(identifier) = ? OR LOWER(email) = ?) 
+          AND (password = ? OR password_hash = ?)
+    """, (req_ident, req_ident, req.password, hashed_input))
+    user = cursor.fetchone()
+
+    if not user:
+        conn.close()
+        raise HTTPException(status_code=401, detail="Invalid Roll Number / Email or Password")
+
+    # Generate session token
+    token = str(uuid.uuid4())
+    expires = (datetime.now() + timedelta(days=7)).strftime("%Y-%m-%d %H:%M:%S")
+    cursor.execute("""
+        INSERT INTO sessions (token, user_id, expires_at)
+        VALUES (?, ?, ?)
+    """, (token, user["id"], expires))
+    conn.commit()
+    conn.close()
+
+    CURRENT_SESSION["user_id"] = user["id"]
+
+    return {
+        "success": True,
+        "token": token,
+        "message": f"Welcome back, {user['full_name']}!",
+        "user": dict(user)
+    }
+
+@app.post("/api/auth/signup")
+def signup(req: SignupRequest):
+    conn = database.get_db()
+    cursor = conn.cursor()
+
+    # Check if identifier or email already exists
+    cursor.execute("SELECT id FROM users WHERE LOWER(identifier) = ? OR LOWER(email) = ?", 
+                   (req.identifier.lower().strip(), req.email.lower().strip()))
+    if cursor.fetchone():
+        conn.close()
+        raise HTTPException(status_code=400, detail="A user with this Roll Number / ID or Email already exists.")
+
+    pwd_hash = hash_password(req.password)
+    role = req.role if req.role in ["student", "teacher"] else "student"
+
+    cursor.execute("""
+        INSERT INTO users (identifier, email, password, password_hash, full_name, role, department, section, phone)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """, (req.identifier.strip(), req.email.strip(), req.password, pwd_hash, req.full_name.strip(), role, req.department, req.section, req.phone))
+
+    new_id = cursor.lastrowid
+
+    # Create active session token
+    token = str(uuid.uuid4())
+    expires = (datetime.now() + timedelta(days=7)).strftime("%Y-%m-%d %H:%M:%S")
+    cursor.execute("INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)", (token, new_id, expires))
+
+    # If student, create default fee and transcript entry
+    if role == "student":
+        cursor.execute("""
+            INSERT INTO fee_records (student_id, semester, challan_no, tuition_fee, lab_charges, exam_fee, library_fee, total_amount, due_date, status)
+            VALUES (?, 5, ?, 125000.0, 12000.0, 5000.0, 3000.0, 145000.0, '2026-11-28', 'Paid')
+        """, (new_id, f"CH-2026-F-{new_id:04d}"))
+
+    conn.commit()
+
+    cursor.execute("SELECT * FROM users WHERE id = ?", (new_id,))
+    user = cursor.fetchone()
+    conn.close()
+
+    CURRENT_SESSION["user_id"] = new_id
+
+    return {
+        "success": True,
+        "token": token,
+        "message": f"Account created successfully! Welcome to Slate, {req.full_name}.",
+        "user": dict(user)
+    }
+
+@app.post("/api/auth/logout")
+def logout(user: dict = Depends(get_current_user)):
+    conn = database.get_db()
+    cursor = conn.cursor()
+    cursor.execute("DELETE FROM sessions WHERE user_id = ?", (user["id"],))
+    conn.commit()
+    conn.close()
+    CURRENT_SESSION["user_id"] = None
+    return {"success": True, "message": "Logged out successfully. Please sign in to continue."}
+
+@app.get("/api/auth/me")
+def get_me(user: dict = Depends(get_current_user)):
+    return user
+
+@app.post("/api/auth/switch-role")
+def switch_role(req: SwitchRoleRequest):
+    conn = database.get_db()
+    cursor = conn.cursor()
+
+    target = req.role_or_id.lower().strip()
+    if target.isdigit():
+        cursor.execute("SELECT * FROM users WHERE id = ?", (int(target),))
+    elif target in ["student", "cr", "teacher", "hod", "admin"]:
+        if target == "cr":
+            cursor.execute("SELECT * FROM users WHERE is_cr = 1 LIMIT 1")
+        elif target == "student":
+            cursor.execute("SELECT * FROM users WHERE role = 'student' AND is_cr = 0 LIMIT 1")
+        else:
+            cursor.execute("SELECT * FROM users WHERE role = ? LIMIT 1", (target,))
+    else:
+        cursor.execute("SELECT * FROM users WHERE LOWER(identifier) = ? OR LOWER(role) = ? LIMIT 1", (target, target))
+
+    user = cursor.fetchone()
+    conn.close()
+
+    if not user:
+        raise HTTPException(status_code=404, detail="Persona user not found")
+
+    CURRENT_SESSION["user_id"] = user["id"]
+    return {
+        "success": True,
+        "switched_to": dict(user)
+    }
+
+# -------------------------------------------------------------
+# 2. DASHBOARD SUMMARY STATS (CLEANED UP & DE-CLUTTERED)
+# -------------------------------------------------------------
+@app.get("/api/dashboard/stats")
+def get_dashboard_stats(user: dict = Depends(get_current_user)):
+    conn = database.get_db()
+    cursor = conn.cursor()
+    role = user["role"]
+    user_id = user["id"]
+
+    stats = {
+        "user": user,
+        "role": role,
+        "cards": [],
+        "upcoming_deadlines": [],
+        "recent_announcements": [],
+        "live_classes_count": 0
+    }
+
+    # Count active live online classes
+    cursor.execute("SELECT COUNT(id) as cnt FROM online_classes WHERE status = 'live'")
+    stats["live_classes_count"] = cursor.fetchone()["cnt"]
+
+    if role in ["student", "cr"]:
+        cursor.execute("""
+            SELECT COUNT(e.id) as course_count,
+                   AVG(e.attendance_pct) as avg_att,
+                   SUM(CASE WHEN e.attendance_pct >= 75 THEN 1 ELSE 0 END) as eligible_subjects
+            FROM enrollments e WHERE e.student_id = ?
+        """, (user_id,))
+        res = cursor.fetchone()
+        course_count = res["course_count"] or 0
+        avg_att = round(res["avg_att"] or 0, 1)
+        eligible_subj = res["eligible_subjects"] or 0
+
+        cursor.execute("""
+            SELECT COUNT(a.id) as pending_count
+            FROM assignments a
+            JOIN enrollments e ON a.course_id = e.course_id
+            WHERE e.student_id = ? AND a.id NOT IN (SELECT assignment_id FROM submissions WHERE student_id = ?)
+        """, (user_id, user_id))
+        pending_count = cursor.fetchone()["pending_count"]
+
+        cursor.execute("SELECT cgpa FROM transcripts WHERE student_id = ? LIMIT 1", (user_id,))
+        trans = cursor.fetchone()
+        cgpa = trans["cgpa"] if trans else 3.66
+
+        # Focused compact cards
+        att_badge = "All Subjects Eligible" if eligible_subj == course_count else f"{eligible_subj}/{course_count} Subjects ≥75%"
+        stats["cards"] = [
+            {"label": "Active Courses", "value": str(course_count), "badge": "Semester 5", "icon": "book-open"},
+            {"label": "Pending Submissions", "value": str(pending_count), "badge": "AI Scanned", "icon": "file-clock"},
+            {"label": "Cumulative GPA", "value": f"{cgpa} / 4.0", "badge": "Good Standing", "icon": "award"},
+            {"label": "Subject Attendance", "value": f"{avg_att}% Avg", "badge": att_badge, "icon": "check-circle-2"}
+        ]
+
+    elif role == "teacher":
+        cursor.execute("SELECT COUNT(id) as cnt FROM courses WHERE teacher_id = ?", (user_id,))
+        courses_taught = cursor.fetchone()["cnt"]
+
+        cursor.execute("""
+            SELECT COUNT(e.id) as cnt FROM enrollments e
+            JOIN courses c ON e.course_id = c.id
+            WHERE c.teacher_id = ?
+        """, (user_id,))
+        student_count = cursor.fetchone()["cnt"]
+
+        cursor.execute("""
+            SELECT COUNT(s.id) as cnt FROM submissions s
+            JOIN assignments a ON s.assignment_id = a.id
+            JOIN courses c ON a.course_id = c.id
+            WHERE c.teacher_id = ? AND s.marks IS NULL
+        """, (user_id,))
+        pending_grading = cursor.fetchone()["cnt"]
+
+        stats["cards"] = [
+            {"label": "Assigned Courses", "value": str(courses_taught), "badge": "Fall 2026", "icon": "book-open"},
+            {"label": "Enrolled Students", "value": str(student_count), "badge": "All Sections", "icon": "users"},
+            {"label": "Pending Evaluations", "value": str(pending_grading), "badge": "AI Verified", "icon": "clipboard-check"},
+            {"label": "Live Class Roster", "value": str(stats["live_classes_count"]) + " Active", "badge": "Virtual Room", "icon": "video"}
+        ]
+
+    elif role == "hod":
+        cursor.execute("SELECT COUNT(id) as cnt FROM users WHERE role = 'student'")
+        total_students = cursor.fetchone()["cnt"]
+        cursor.execute("SELECT COUNT(id) as cnt FROM users WHERE role = 'teacher'")
+        total_faculty = cursor.fetchone()["cnt"]
+        cursor.execute("SELECT COUNT(id) as cnt FROM complaints WHERE status = 'Pending'")
+        pending_complaints = cursor.fetchone()["cnt"]
+        cursor.execute("SELECT COUNT(id) as cnt FROM admit_card_overrides")
+        active_overrides = cursor.fetchone()["cnt"]
+
+        stats["cards"] = [
+            {"label": "Department Faculty", "value": str(total_faculty), "badge": "CS & IT", "icon": "graduation-cap"},
+            {"label": "Department Students", "value": str(total_students), "badge": "Enrolled", "icon": "users"},
+            {"label": "Student Grievances", "value": str(pending_complaints), "badge": "HOD Review", "icon": "alert-circle"},
+            {"label": "Admit Card Overrides", "value": str(active_overrides), "badge": "Exceptions Granted", "icon": "shield-alert"}
+        ]
+
+    elif role == "admin":
+        cursor.execute("SELECT COUNT(id) as cnt FROM users")
+        total_users = cursor.fetchone()["cnt"]
+        cursor.execute("SELECT is_enabled FROM enrollment_settings LIMIT 1")
+        enroll_row = cursor.fetchone()
+        enroll_status = "Active / Open" if (enroll_row and enroll_row["is_enabled"]) else "Closed / Inactive"
+
+        cursor.execute("SELECT COUNT(id) as cnt FROM offered_courses")
+        offered_cnt = cursor.fetchone()["cnt"]
+
+        cursor.execute("SELECT COUNT(id) as cnt FROM online_classes")
+        classes_cnt = cursor.fetchone()["cnt"]
+
+        stats["cards"] = [
+            {"label": "System Users", "value": str(total_users), "badge": "RBAC Secured", "icon": "shield-check"},
+            {"label": "Semester Enrollment", "value": enroll_status, "badge": "Spring 2027", "icon": "calendar"},
+            {"label": "Published Catalog", "value": f"{offered_cnt} Courses", "badge": "Next Semester", "icon": "layers"},
+            {"label": "Online Classes", "value": f"{classes_cnt} Total", "badge": f"{stats['live_classes_count']} Live", "icon": "video"}
+        ]
+
+    # Upcoming assignment deadlines (role-scoped)
+    if role in ["student", "cr"]:
+        cursor.execute("""
+            SELECT a.id, a.title, a.due_date, a.ai_threshold_pct, c.code, c.title as course_title
+            FROM assignments a
+            JOIN courses c ON a.course_id = c.id
+            JOIN enrollments e ON c.id = e.course_id
+            WHERE e.student_id = ?
+            ORDER BY a.due_date ASC LIMIT 4
+        """, (user_id,))
+    elif role == "teacher":
+        cursor.execute("""
+            SELECT a.id, a.title, a.due_date, a.ai_threshold_pct, c.code, c.title as course_title
+            FROM assignments a
+            JOIN courses c ON a.course_id = c.id
+            WHERE c.teacher_id = ?
+            ORDER BY a.due_date ASC LIMIT 4
+        """, (user_id,))
+    else:
+        cursor.execute("""
+            SELECT a.id, a.title, a.due_date, a.ai_threshold_pct, c.code, c.title as course_title
+            FROM assignments a
+            JOIN courses c ON a.course_id = c.id
+            ORDER BY a.due_date ASC LIMIT 4
+        """)
+    stats["upcoming_deadlines"] = [dict(row) for row in cursor.fetchall()]
+
+    # Recent announcements
+    cursor.execute("""
+        SELECT an.id, an.title, an.content, an.author_role, an.target_scope, an.created_at,
+               u.full_name as author_name, c.code as course_code
+        FROM announcements an
+        JOIN users u ON an.author_id = u.id
+        LEFT JOIN courses c ON an.course_id = c.id
+        ORDER BY an.created_at DESC LIMIT 4
+    """)
+    stats["recent_announcements"] = [dict(row) for row in cursor.fetchall()]
+
+    conn.close()
+    return stats
+
+# -------------------------------------------------------------
+# 3. ONLINE CLASSES & VIRTUAL CLASSROOM (SECTION 2)
+# -------------------------------------------------------------
+@app.get("/api/classes")
+def get_online_classes(user: dict = Depends(get_current_user)):
+    conn = database.get_db()
+    cursor = conn.cursor()
+    role = user["role"]
+    user_id = user["id"]
+
+    # Role-based query
+    if role in ["student", "cr"]:
+        # Only classes associated with enrolled courses
+        cursor.execute("""
+            SELECT cl.*, c.code as course_code, c.title as course_title, u.full_name as teacher_name
+            FROM online_classes cl
+            JOIN courses c ON cl.course_id = c.id
+            JOIN enrollments e ON c.id = e.course_id
+            JOIN users u ON cl.teacher_id = u.id
+            WHERE e.student_id = ?
+            ORDER BY CASE WHEN cl.status = 'live' THEN 1 WHEN cl.status = 'scheduled' THEN 2 ELSE 3 END, cl.scheduled_time ASC
+        """, (user_id,))
+    elif role == "teacher":
+        # Classes taught by teacher
+        cursor.execute("""
+            SELECT cl.*, c.code as course_code, c.title as course_title, u.full_name as teacher_name
+            FROM online_classes cl
+            JOIN courses c ON cl.course_id = c.id
+            JOIN users u ON cl.teacher_id = u.id
+            WHERE cl.teacher_id = ?
+            ORDER BY CASE WHEN cl.status = 'live' THEN 1 WHEN cl.status = 'scheduled' THEN 2 ELSE 3 END, cl.scheduled_time ASC
+        """, (user_id,))
+    elif role == "hod":
+        # HOD: all departmental classes
+        cursor.execute("""
+            SELECT cl.*, c.code as course_code, c.title as course_title, u.full_name as teacher_name
+            FROM online_classes cl
+            JOIN courses c ON cl.course_id = c.id
+            JOIN users u ON cl.teacher_id = u.id
+            WHERE c.department = ?
+            ORDER BY CASE WHEN cl.status = 'live' THEN 1 WHEN cl.status = 'scheduled' THEN 2 ELSE 3 END, cl.scheduled_time ASC
+        """, (user.get("department", "Computer Science & IT"),))
+    else: # admin
+        # Admin: universal institutional monitoring
+        cursor.execute("""
+            SELECT cl.*, c.code as course_code, c.title as course_title, u.full_name as teacher_name
+            FROM online_classes cl
+            JOIN courses c ON cl.course_id = c.id
+            JOIN users u ON cl.teacher_id = u.id
+            ORDER BY CASE WHEN cl.status = 'live' THEN 1 WHEN cl.status = 'scheduled' THEN 2 ELSE 3 END, cl.scheduled_time ASC
+        """)
+
+    classes = [dict(row) for row in cursor.fetchall()]
+
+    # Fetch participant counts
+    for cl in classes:
+        cursor.execute("SELECT COUNT(id) as cnt FROM class_participants WHERE class_id = ? AND left_at IS NULL", (cl["id"],))
+        cl["participant_count"] = cursor.fetchone()["cnt"]
+
+    conn.close()
+    return classes
+
+@app.post("/api/classes")
+def create_online_class(req: CreateClassRequest, user: dict = Depends(require_role(["teacher", "admin"]))):
+    conn = database.get_db()
+    cursor = conn.cursor()
+
+    code = f"SLATE-LIVE-{uuid.uuid4().hex[:6].upper()}"
+    status = "live" if req.is_immediate else "scheduled"
+
+    cursor.execute("""
+        INSERT INTO online_classes (course_id, teacher_id, title, description, meeting_code, scheduled_time, status)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+    """, (req.course_id, user["id"], req.title, req.description, code, req.scheduled_time, status))
+
+    new_id = cursor.lastrowid
+
+    # If immediate, add teacher as host participant
+    if req.is_immediate:
+        cursor.execute("""
+            INSERT INTO class_participants (class_id, user_id, role_in_class, is_muted, is_video_off)
+            VALUES (?, ?, 'host', 0, 0)
+        """, (new_id, user["id"]))
+
+    conn.commit()
+    conn.close()
+
+    return {
+        "success": True,
+        "message": f"Class '{req.title}' {'started live' if req.is_immediate else 'scheduled'} successfully!",
+        "class_id": new_id,
+        "meeting_code": code
+    }
+
+@app.get("/api/classes/{class_id}")
+def get_class_details(class_id: int, user: dict = Depends(get_current_user)):
+    conn = database.get_db()
+    cursor = conn.cursor()
+
+    cursor.execute("""
+        SELECT cl.*, c.code as course_code, c.title as course_title, u.full_name as teacher_name
+        FROM online_classes cl
+        JOIN courses c ON cl.course_id = c.id
+        JOIN users u ON cl.teacher_id = u.id
+        WHERE cl.id = ?
+    """, (class_id,))
+    class_row = cursor.fetchone()
+    if not class_row:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Online class session not found")
+
+    cl_dict = dict(class_row)
+
+    # Validate permission to access
+    role = user["role"]
+    if role in ["student", "cr"]:
+        cursor.execute("SELECT id FROM enrollments WHERE student_id = ? AND course_id = ?", (user["id"], cl_dict["course_id"]))
+        if not cursor.fetchone():
+            conn.close()
+            raise HTTPException(status_code=403, detail="You are not enrolled in the course for this class.")
+
+    conn.close()
+    return cl_dict
+
+@app.post("/api/classes/{class_id}/join")
+def join_online_class(class_id: int, user: dict = Depends(get_current_user)):
+    conn = database.get_db()
+    cursor = conn.cursor()
+
+    cursor.execute("SELECT * FROM online_classes WHERE id = ?", (class_id,))
+    cl = cursor.fetchone()
+    if not cl:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Class not found")
+
+    role = user["role"]
+    user_id = user["id"]
+
+    # Determine role in class
+    # Section 2: "Clearly distinguish monitoring users from teachers and students in the participant list."
+    if role == "admin":
+        role_in_class = "monitor" # Universal monitoring
+    elif role == "hod":
+        role_in_class = "monitor" # Department monitoring
+    elif role == "teacher" and cl["teacher_id"] == user_id:
+        role_in_class = "host"
+    elif role == "teacher":
+        role_in_class = "monitor"
+    else:
+        # Check student enrollment
+        cursor.execute("SELECT id FROM enrollments WHERE student_id = ? AND course_id = ?", (user_id, cl["course_id"]))
+        if not cursor.fetchone():
+            conn.close()
+            raise HTTPException(status_code=403, detail="You are not enrolled in this course. Access restricted.")
+        role_in_class = "student"
+
+    # Add or update participant
+    cursor.execute("SELECT id FROM class_participants WHERE class_id = ? AND user_id = ?", (class_id, user_id))
+    existing = cursor.fetchone()
+    if existing:
+        cursor.execute("UPDATE class_participants SET left_at = NULL, role_in_class = ? WHERE id = ?", (role_in_class, existing["id"]))
+    else:
+        cursor.execute("""
+            INSERT INTO class_participants (class_id, user_id, role_in_class, is_muted, is_video_off)
+            VALUES (?, ?, ?, 1, 0)
+        """, (class_id, user_id, role_in_class))
+
+    conn.commit()
+    conn.close()
+
+    return {
+        "success": True,
+        "role_in_class": role_in_class,
+        "is_monitor": role_in_class == "monitor",
+        "message": "Joined classroom successfully" if role_in_class != "monitor" else "Entered classroom in Observer / Monitoring Mode (Silent Observer)."
+    }
+
+@app.post("/api/classes/{class_id}/leave")
+def leave_online_class(class_id: int, user: dict = Depends(get_current_user)):
+    conn = database.get_db()
+    cursor = conn.cursor()
+    cursor.execute("""
+        UPDATE class_participants 
+        SET left_at = CURRENT_TIMESTAMP 
+        WHERE class_id = ? AND user_id = ?
+    """, (class_id, user["id"]))
+    conn.commit()
+    conn.close()
+    return {"success": True}
+
+@app.post("/api/classes/{class_id}/start")
+def start_scheduled_class(class_id: int, user: dict = Depends(require_role(["teacher", "admin"]))):
+    """Transitions a scheduled online class to LIVE immediately and adds host."""
+    conn = database.get_db()
+    cursor = conn.cursor()
+    cursor.execute("SELECT * FROM online_classes WHERE id = ?", (class_id,))
+    cl = cursor.fetchone()
+    if not cl:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Class not found")
+
+    if user["role"] != "admin" and cl["teacher_id"] != user["id"]:
+        conn.close()
+        raise HTTPException(status_code=403, detail="Only the assigned faculty instructor or administrator can start this class.")
+
+    cursor.execute("UPDATE online_classes SET status = 'live' WHERE id = ?", (class_id,))
+    cursor.execute("SELECT id FROM class_participants WHERE class_id = ? AND user_id = ?", (class_id, user["id"]))
+    existing = cursor.fetchone()
+    if existing:
+        cursor.execute("UPDATE class_participants SET left_at = NULL, role_in_class = 'host' WHERE id = ?", (existing["id"],))
+    else:
+        cursor.execute("""
+            INSERT INTO class_participants (class_id, user_id, role_in_class, is_muted, is_video_off)
+            VALUES (?, ?, 'host', 0, 0)
+        """, (class_id, user["id"]))
+
+    conn.commit()
+    conn.close()
+    return {"success": True, "message": f"Virtual class '{cl['title']}' is now LIVE!", "class_id": class_id}
+
+
+@app.post("/api/classes/{class_id}/end")
+def end_online_class(class_id: int, user: dict = Depends(get_current_user)):
+    conn = database.get_db()
+    cursor = conn.cursor()
+    cursor.execute("SELECT * FROM online_classes WHERE id = ?", (class_id,))
+    cl = cursor.fetchone()
+    if not cl:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Class not found")
+
+    # Only host teacher or admin can end class
+    if user["role"] != "admin" and cl["teacher_id"] != user["id"]:
+        conn.close()
+        raise HTTPException(status_code=403, detail="Only the host instructor or administrator can terminate the class session.")
+
+    cursor.execute("""
+        UPDATE online_classes 
+        SET status = 'ended', ended_at = CURRENT_TIMESTAMP 
+        WHERE id = ?
+    """, (class_id,))
+    cursor.execute("UPDATE class_participants SET left_at = CURRENT_TIMESTAMP WHERE class_id = ? AND left_at IS NULL", (class_id,))
+    conn.commit()
+    conn.close()
+    return {"success": True, "message": "Class session ended successfully."}
+
+@app.get("/api/classes/{class_id}/participants")
+def get_class_participants(class_id: int, user: dict = Depends(get_current_user)):
+    conn = database.get_db()
+    cursor = conn.cursor()
+    cursor.execute("""
+        SELECT cp.*, u.full_name, u.identifier, u.role as platform_role
+        FROM class_participants cp
+        JOIN users u ON cp.user_id = u.id
+        WHERE cp.class_id = ? AND cp.left_at IS NULL
+        ORDER BY CASE WHEN cp.role_in_class = 'host' THEN 1 WHEN cp.role_in_class = 'monitor' THEN 2 ELSE 3 END, u.full_name ASC
+    """, (class_id,))
+    participants = [dict(row) for row in cursor.fetchall()]
+    conn.close()
+    return participants
+
+@app.get("/api/classes/{class_id}/messages")
+def get_class_messages(class_id: int, user: dict = Depends(get_current_user)):
+    conn = database.get_db()
+    cursor = conn.cursor()
+    cursor.execute("""
+        SELECT * FROM class_messages WHERE class_id = ? ORDER BY id ASC LIMIT 50
+    """, (class_id,))
+    messages = [dict(row) for row in cursor.fetchall()]
+    conn.close()
+    return messages
+
+@app.post("/api/classes/{class_id}/messages")
+def send_class_message(class_id: int, req: SendClassMessageRequest, user: dict = Depends(get_current_user)):
+    conn = database.get_db()
+    cursor = conn.cursor()
+
+    cursor.execute("""
+        INSERT INTO class_messages (class_id, user_id, user_name, user_role, message)
+        VALUES (?, ?, ?, ?, ?)
+    """, (class_id, user["id"], user["full_name"], user["role"], req.message.strip()))
+
+    conn.commit()
+    conn.close()
+    return {"success": True}
+
+# -------------------------------------------------------------
+# 4. FILE-BASED AI DETECTION & ASSIGNMENT SUBMISSIONS (SECTION 3)
+# -------------------------------------------------------------
+@app.post("/api/ai/scan-file")
+async def scan_file_ai(
+    file: UploadFile = File(...),
+    assignment_id: Optional[str] = Form(None),
+    custom_threshold: Optional[float] = Form(None)
+):
+    """
+    Processes uploaded academic document (.pdf, .docx, .doc, .txt) and runs AI detection analysis.
+    """
+    content_bytes = await file.read()
+    filename = file.filename or "Uploaded_Document"
+
+    # 1. Document text extraction (pass content_type for resilient PDF matching)
+    try:
+        extracted_text = extract_text_from_file(content_bytes, filename, content_type=file.content_type)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    # 2. Determine threshold safely (prevents 422 if frontend passes empty or NaN assignment_id)
+    threshold = 20.0
+    parsed_assgt_id = None
+    if assignment_id is not None and str(assignment_id).strip().isdigit():
+        parsed_assgt_id = int(str(assignment_id).strip())
+
+    if custom_threshold is not None:
+        threshold = float(custom_threshold)
+    elif parsed_assgt_id:
+        conn = database.get_db()
+        cursor = conn.cursor()
+        cursor.execute("SELECT ai_threshold_pct FROM assignments WHERE id = ?", (parsed_assgt_id,))
+        row = cursor.fetchone()
+        conn.close()
+        if row and row["ai_threshold_pct"]:
+            threshold = float(row["ai_threshold_pct"])
+
+    # 3. Analyze text
+    analysis = analyze_text_for_ai(extracted_text, threshold_pct=threshold, filename=filename)
+    return analysis
+
+@app.post("/api/assignments/submit-file")
+async def submit_assignment_file(
+    assignment_id: int = Form(...),
+    file: UploadFile = File(...),
+    user: dict = Depends(require_role(["student", "cr"]))
+):
+    """
+    Submits an assignment file with strict AI threshold validation.
+    Section 3: File-based submission with automatic threshold enforcement.
+    """
+    file_bytes = await file.read()
+    filename = file.filename or "Submitted_Document"
+
+    # Extract text
+    try:
+        extracted_text = extract_text_from_file(file_bytes, filename, content_type=file.content_type)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=f"File extraction error: {str(e)}")
+
+    conn = database.get_db()
+    cursor = conn.cursor()
+
+    # Fetch assignment threshold
+    cursor.execute("SELECT * FROM assignments WHERE id = ?", (assignment_id,))
+    assignment = cursor.fetchone()
+    if not assignment:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Assignment not found.")
+
+    threshold = float(assignment["ai_threshold_pct"] or 20.0)
+
+    # Run AI analysis
+    ai_result = analyze_text_for_ai(extracted_text, threshold_pct=threshold, filename=filename)
+
+    # Strict threshold enforcement
+    if not ai_result["is_allowed"]:
+        conn.close()
+        raise HTTPException(
+            status_code=403,
+            detail=f"Submission Rejected! AI Detection Score is {ai_result['overall_ai_pct']}% ({ai_result['classification']}), "
+                   f"which exceeds the instructor's limit of {threshold}%. You must revise your document before submitting."
+        )
+
+    # Save file to disk
+    save_filename = f"user_{user['id']}_assgt_{assignment_id}_{int(datetime.now().timestamp())}_{filename}"
+    save_path = os.path.join(SUBMISSIONS_DIR, save_filename)
+    with open(save_path, "wb") as f:
+        f.write(file_bytes)
+
+    rel_path = f"uploads/submissions/{save_filename}"
+    file_size = len(file_bytes)
+
+    # Check for existing submission
+    cursor.execute("SELECT id FROM submissions WHERE assignment_id = ? AND student_id = ?", (assignment_id, user["id"]))
+    existing = cursor.fetchone()
+
+    if existing:
+        cursor.execute("""
+            UPDATE submissions
+            SET content = ?, file_name = ?, file_path = ?, file_size = ?,
+                ai_score_pct = ?, human_score_pct = ?, ai_classification = ?, ai_flagged_reason = ?,
+                submission_date = CURRENT_TIMESTAMP, status = 'Submitted'
+            WHERE id = ?
+        """, (extracted_text[:4000], filename, rel_path, file_size,
+              ai_result["overall_ai_pct"], ai_result["human_pct"], ai_result["classification"],
+              ai_result["summary"], existing["id"]))
+    else:
+        cursor.execute("""
+            INSERT INTO submissions (assignment_id, student_id, content, file_name, file_path, file_size,
+                                     ai_score_pct, human_score_pct, ai_classification, ai_flagged_reason, submission_date, status)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, 'Submitted')
+        """, (assignment_id, user["id"], extracted_text[:4000], filename, rel_path, file_size,
+              ai_result["overall_ai_pct"], ai_result["human_pct"], ai_result["classification"], ai_result["summary"]))
+
+    conn.commit()
+    conn.close()
+
+    return {
+        "success": True,
+        "message": f"Document submitted successfully! AI Content Score: {ai_result['overall_ai_pct']}% ({ai_result['classification']}).",
+        "ai_result": ai_result
+    }
+
+# -------------------------------------------------------------
+# 5. SEMESTER ENROLLMENT & COURSE ISSUANCE (SECTION 4)
+# -------------------------------------------------------------
+@app.get("/api/enrollment/settings")
+def get_enrollment_settings(user: dict = Depends(get_current_user)):
+    conn = database.get_db()
+    cursor = conn.cursor()
+    cursor.execute("SELECT * FROM enrollment_settings ORDER BY id DESC LIMIT 1")
+    settings = cursor.fetchone()
+    conn.close()
+    if not settings:
+        return {
+            "semester_name": "Spring 2027",
+            "start_date": "2027-01-10",
+            "end_date": "2027-01-25",
+            "is_enabled": False,
+            "announcement_notes": "Enrollment period pending official release."
+        }
+    return dict(settings)
+
+@app.put("/api/enrollment/settings")
+def update_enrollment_settings(req: UpdateEnrollmentSettingsRequest, user: dict = Depends(require_role(["admin"]))):
+    conn = database.get_db()
+    cursor = conn.cursor()
+    cursor.execute("""
+        UPDATE enrollment_settings
+        SET semester_name = ?, start_date = ?, end_date = ?, is_enabled = ?, announcement_notes = ?, updated_at = CURRENT_TIMESTAMP
+        WHERE id = 1
+    """, (req.semester_name, req.start_date, req.end_date, 1 if req.is_enabled else 0, req.announcement_notes))
+    conn.commit()
+    conn.close()
+    return {"success": True, "message": f"Semester enrollment settings updated. Status: {'Enabled & Open' if req.is_enabled else 'Disabled & Closed'}."}
+
+@app.get("/api/enrollment/offered-courses")
+def get_offered_courses(user: dict = Depends(require_role(["student", "cr", "admin"]))):
+    conn = database.get_db()
+    cursor = conn.cursor()
+    cursor.execute("SELECT * FROM offered_courses WHERE is_published = 1 ORDER BY code ASC")
+    courses = [dict(row) for row in cursor.fetchall()]
+
+    # If student, check which courses they have already enrolled in
+    if user["role"] in ["student", "cr"]:
+        cursor.execute("SELECT offered_course_id FROM student_course_enrollments WHERE student_id = ?", (user["id"],))
+        enrolled_ids = {row["offered_course_id"] for row in cursor.fetchall()}
+        for c in courses:
+            c["is_enrolled"] = c["id"] in enrolled_ids
+
+    conn.close()
+    return courses
+
+@app.post("/api/enrollment/offered-courses")
+def create_offered_course(req: CreateOfferedCourseRequest, user: dict = Depends(require_role(["admin"]))):
+    conn = database.get_db()
+    cursor = conn.cursor()
+    cursor.execute("""
+        INSERT INTO offered_courses (code, title, department, credit_hours, semester, teacher_name, description, is_published)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 1)
+    """, (req.code, req.title, req.department, req.credit_hours, req.semester, req.teacher_name, req.description))
+    conn.commit()
+    conn.close()
+    return {"success": True, "message": f"Course {req.code}: {req.title} published for upcoming semester!"}
+
+@app.post("/api/enrollment/enroll")
+def enroll_student_course(req: EnrollCourseRequest, user: dict = Depends(require_role(["student", "cr"]))):
+    conn = database.get_db()
+    cursor = conn.cursor()
+
+    # Section 4: "Enrollment should remain unavailable until the Administrator officially enables it."
+    cursor.execute("SELECT is_enabled FROM enrollment_settings LIMIT 1")
+    settings = cursor.fetchone()
+    if not settings or not settings["is_enabled"]:
+        conn.close()
+        raise HTTPException(
+            status_code=403,
+            detail="Course enrollment is currently closed. It will become accessible once officially activated by the Administrator."
+        )
+
+    # Check already enrolled
+    cursor.execute("SELECT id FROM student_course_enrollments WHERE student_id = ? AND offered_course_id = ?",
+                   (user["id"], req.offered_course_id))
+    if cursor.fetchone():
+        conn.close()
+        raise HTTPException(status_code=400, detail="You are already registered in this course.")
+
+    cursor.execute("""
+        INSERT INTO student_course_enrollments (student_id, offered_course_id)
+        VALUES (?, ?)
+    """, (user["id"], req.offered_course_id))
+
+    conn.commit()
+    conn.close()
+    return {"success": True, "message": "Successfully registered in course for upcoming semester!"}
+
+@app.get("/api/enrollment/my-enrollments")
+def get_my_new_enrollments(user: dict = Depends(require_role(["student", "cr"]))):
+    conn = database.get_db()
+    cursor = conn.cursor()
+    cursor.execute("""
+        SELECT oc.*, sce.enrolled_at
+        FROM student_course_enrollments sce
+        JOIN offered_courses oc ON sce.offered_course_id = oc.id
+        WHERE sce.student_id = ?
+    """, (user["id"],))
+    results = [dict(row) for row in cursor.fetchall()]
+    conn.close()
+    return results
+
+# -------------------------------------------------------------
+# 6. ADMIT CARDS & HOD ELIGIBILITY OVERRIDES (SECTION 5)
+# -------------------------------------------------------------
+@app.get("/api/admit-card/settings")
+def get_admit_card_settings(user: dict = Depends(get_current_user)):
+    conn = database.get_db()
+    cursor = conn.cursor()
+    cursor.execute("SELECT * FROM admit_card_settings")
+    rows = [dict(r) for r in cursor.fetchall()]
+    conn.close()
+    settings_dict = {r["exam_type"]: bool(r["is_issued"]) for r in rows}
+    return settings_dict
+
+@app.put("/api/admit-card/settings")
+def update_admit_card_settings(req: UpdateAdmitCardSettingsRequest, user: dict = Depends(require_role(["hod", "admin"]))):
+    conn = database.get_db()
+    cursor = conn.cursor()
+    val = 1 if req.is_issued else 0
+    cursor.execute("""
+        UPDATE admit_card_settings 
+        SET is_issued = ?, issued_at = CURRENT_TIMESTAMP, issued_by = ?
+        WHERE exam_type = ?
+    """, (val, user["id"], req.exam_type.lower()))
+    conn.commit()
+    conn.close()
+    return {
+        "success": True,
+        "message": f"{req.exam_type.capitalize()} admit cards {'officially issued and made available to students' if req.is_issued else 'withdrawn / disabled'}."
+    }
+
+def _compute_subject_eligibility_for_student(cursor, target_student_id: int):
+    """Helper computing subject-wise attendance and HOD override status per course."""
+    cursor.execute("""
+        SELECT e.id as enrollment_id, e.course_id, e.classes_held, e.classes_attended, e.attendance_pct,
+               c.code, c.title, c.credit_hours, u.full_name as teacher_name
+        FROM enrollments e
+        JOIN courses c ON e.course_id = c.id
+        LEFT JOIN users u ON c.teacher_id = u.id
+        WHERE e.student_id = ?
+        ORDER BY c.code ASC
+    """, (target_student_id,))
+    enrolled_rows = [dict(r) for r in cursor.fetchall()]
+
+    cursor.execute("""
+        SELECT ao.*, c.code as course_code
+        FROM admit_card_overrides ao
+        LEFT JOIN courses c ON ao.course_id = c.id
+        WHERE ao.student_id = ?
+        ORDER BY ao.id DESC
+    """, (target_student_id,))
+    overrides = [dict(r) for r in cursor.fetchall()]
+
+    subjects = []
+    for row in enrolled_rows:
+        cid = row["course_id"]
+        att_pct = float(row["attendance_pct"] or 0)
+        att_met = att_pct >= 75.0
+
+        mid_subj_override = any(
+            o["override_attendance"]
+            and o["exam_type"] in ["midterm", "both"]
+            and (o["course_id"] is None or o["course_id"] == cid)
+            for o in overrides
+        )
+        fin_subj_override = any(
+            o["override_attendance"]
+            and o["exam_type"] in ["final", "both"]
+            and (o["course_id"] is None or o["course_id"] == cid)
+            for o in overrides
+        )
+
+        is_mid_ok = att_met or mid_subj_override
+        is_fin_ok = att_met or fin_subj_override
+
+        subjects.append({
+            "enrollment_id": row["enrollment_id"],
+            "course_id": cid,
+            "code": row["code"],
+            "title": row["title"],
+            "credit_hours": row["credit_hours"],
+            "teacher_name": row["teacher_name"] or "Department Faculty",
+            "classes_held": row["classes_held"] or 24,
+            "classes_attended": row["classes_attended"] or int(round((att_pct / 100.0) * 24)),
+            "attendance_pct": round(att_pct, 1),
+            "required_pct": 75.0,
+            "meets_threshold": att_met,
+            "overridden_midterm": mid_subj_override,
+            "overridden_final": fin_subj_override,
+            "is_eligible_midterm": is_mid_ok,
+            "is_eligible_final": is_fin_ok,
+            "exclusion_reason": None if att_met else f"Attendance {round(att_pct, 1)}% is below 75% minimum requirement"
+        })
+
+    return enrolled_rows, overrides, subjects
+
+
+def _generate_admit_card_pdf_bytes(card_dict: dict, exam_type: str) -> bytes:
+    """
+    Generates an official Examination Admit Card PDF containing ONLY subjects
+    that satisfy subject-wise attendance (>= 75%) or an active HOD override.
+    """
+    buffer = io.BytesIO()
+    doc = SimpleDocTemplate(
+        buffer,
+        pagesize=letter,
+        topMargin=40,
+        bottomMargin=40,
+        leftMargin=42,
+        rightMargin=42,
+    )
+    styles = getSampleStyleSheet()
+    title_style = ParagraphStyle(
+        "SlateDocTitle",
+        parent=styles["Heading1"],
+        fontName="Helvetica-Bold",
+        fontSize=16,
+        alignment=1,
+        textColor=colors.HexColor("#1E293B"),
+        spaceAfter=4,
+    )
+    sub_style = ParagraphStyle(
+        "SlateDocSub",
+        parent=styles["Normal"],
+        fontName="Helvetica-Bold",
+        fontSize=10,
+        alignment=1,
+        textColor=colors.HexColor("#475569"),
+        spaceAfter=4,
+    )
+    slip_style = ParagraphStyle(
+        "SlateSlipTitle",
+        parent=styles["Normal"],
+        fontName="Helvetica-Bold",
+        fontSize=11.5,
+        alignment=1,
+        textColor=colors.HexColor("#0F172A"),
+        spaceAfter=14,
+    )
+    cell_style = ParagraphStyle("SlateCell", parent=styles["Normal"], fontSize=8.5, leading=11)
+    small_style = ParagraphStyle("SlateSmall", parent=styles["Normal"], fontSize=8.5, leading=12, textColor=colors.HexColor("#334155"))
+
+    story = [
+        Paragraph("SLATE", title_style),
+        Paragraph("OFFICE OF THE CONTROLLER OF EXAMINATIONS", sub_style),
+        Paragraph(f"<u>EXAMINATION ADMIT CARD / ROLL NUMBER SLIP - {exam_type.upper()} 2026</u>", slip_style),
+    ]
+
+    info_data = [
+        [Paragraph("<b>Candidate Name:</b>", cell_style), Paragraph(str(card_dict.get("full_name", "")), cell_style),
+         Paragraph("<b>Roll Number:</b>", cell_style), Paragraph(f"<b>{card_dict.get('identifier', '')}</b>", cell_style)],
+        [Paragraph("<b>Department:</b>", cell_style), Paragraph(str(card_dict.get("department", "Computer Science & IT")), cell_style),
+         Paragraph("<b>Semester / Sec:</b>", cell_style), Paragraph(f"Semester {card_dict.get('semester', 5)} • {card_dict.get('section', 'CS-5A')}", cell_style)],
+        [Paragraph("<b>Exam Center:</b>", cell_style), Paragraph(str(card_dict.get("exam_center", "")), cell_style),
+         Paragraph("<b>Allotted Seat:</b>", cell_style), Paragraph(f"<b>{card_dict.get('seat_no', '')}</b>", cell_style)],
+    ]
+    info_table = Table(info_data, colWidths=[95, 195, 90, 148])
+    info_table.setStyle(TableStyle([
+        ("BOX", (0, 0), (-1, -1), 0.75, colors.HexColor("#64748B")),
+        ("INNERGRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#CBD5E1")),
+        ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#F8FAFC")),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("TOPPADDING", (0, 0), (-1, -1), 5),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+    ]))
+    story.append(info_table)
+    story.append(Spacer(1, 14))
+
+    story.append(Paragraph("<b>SCHEDULE OF ELIGIBLE THEORY EXAMINATIONS:</b>", ParagraphStyle("SecHead", parent=styles["Normal"], fontSize=10, spaceAfter=6)))
+
+    schedule_rows = [[
+        Paragraph("<b>Code</b>", cell_style),
+        Paragraph("<b>Course Title</b>", cell_style),
+        Paragraph("<b>Date</b>", cell_style),
+        Paragraph("<b>Day</b>", cell_style),
+        Paragraph("<b>Timing Slot</b>", cell_style),
+        Paragraph("<b>Hall / Room</b>", cell_style),
+        Paragraph("<b>Seat</b>", cell_style),
+    ]]
+
+    # Strictly include ONLY attendance-eligible (or overridden) subjects
+    for s in card_dict.get("schedule", []):
+        schedule_rows.append([
+            Paragraph(f"<b>{s.get('code', '')}</b>", cell_style),
+            Paragraph(str(s.get("course", "")), cell_style),
+            Paragraph(str(s.get("date", "")), cell_style),
+            Paragraph(str(s.get("day", "")), cell_style),
+            Paragraph(str(s.get("time", "")), cell_style),
+            Paragraph(str(s.get("room", "")), cell_style),
+            Paragraph(str(s.get("seat", "")), cell_style),
+        ])
+
+    sched_table = Table(schedule_rows, colWidths=[48, 162, 62, 54, 90, 68, 44])
+    sched_table.setStyle(TableStyle([
+        ("BOX", (0, 0), (-1, -1), 0.8, colors.HexColor("#475569")),
+        ("INNERGRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#94A3B8")),
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#E2E8F0")),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("TOPPADDING", (0, 0), (-1, -1), 5),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+    ]))
+    story.append(sched_table)
+    story.append(Spacer(1, 14))
+
+    instructions_html = str(card_dict.get("instructions", "")).replace("\n", "<br/>")
+    story.append(Paragraph(f"<b>MANDATORY INSTRUCTIONS FOR CANDIDATES:</b><br/>{instructions_html}", small_style))
+    story.append(Spacer(1, 28))
+
+    sig_table = Table(
+        [["_______________________________", "", "_______________________________"],
+         ["Candidate's Signature", "", "Controller of Examinations"]],
+        colWidths=[190, 148, 190],
+    )
+    sig_table.setStyle(TableStyle([
+        ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+        ("FONTSIZE", (0, 0), (-1, -1), 9),
+        ("FONTNAME", (0, 1), (-1, 1), "Helvetica-Bold"),
+    ]))
+    story.append(sig_table)
+
+    doc.build(story)
+    return buffer.getvalue()
+
+
+@app.get("/api/attendance")
+def get_subject_attendance(user: dict = Depends(get_current_user)):
+    """
+    Returns individual subject-wise attendance records:
+    - Students/CRs: Distinct attendance record per enrolled course.
+    - Teacher: Student attendance records for courses they teach.
+    - HOD/Admin: All student subject attendance records.
+    """
+    conn = database.get_db()
+    cursor = conn.cursor()
+    role = user["role"]
+
+    if role in ["student", "cr"]:
+        _, _, subjects = _compute_subject_eligibility_for_student(cursor, user["id"])
+        conn.close()
+        return subjects
+
+    if role == "teacher":
+        cursor.execute("""
+            SELECT e.id as enrollment_id, e.student_id, e.course_id, e.classes_held, e.classes_attended, e.attendance_pct,
+                   u.full_name as student_name, u.identifier as roll_no,
+                   c.code as course_code, c.title as course_title
+            FROM enrollments e
+            JOIN courses c ON e.course_id = c.id
+            JOIN users u ON e.student_id = u.id
+            WHERE c.teacher_id = ?
+            ORDER BY c.code ASC, u.full_name ASC
+        """, (user["id"],))
+    else:
+        cursor.execute("""
+            SELECT e.id as enrollment_id, e.student_id, e.course_id, e.classes_held, e.classes_attended, e.attendance_pct,
+                   u.full_name as student_name, u.identifier as roll_no,
+                   c.code as course_code, c.title as course_title
+            FROM enrollments e
+            JOIN courses c ON e.course_id = c.id
+            JOIN users u ON e.student_id = u.id
+            ORDER BY c.code ASC, u.full_name ASC
+        """)
+
+    rows = [dict(r) for r in cursor.fetchall()]
+    for r in rows:
+        r["meets_threshold"] = (r["attendance_pct"] or 0) >= 75
+    conn.close()
+    return rows
+
+
+@app.post("/api/attendance/update")
+def update_subject_attendance(req: UpdateAttendanceRequest, user: dict = Depends(require_role(["teacher", "hod", "admin"]))):
+    """Updates attendance for a single enrolled student subject and recalculates threshold status."""
+    conn = database.get_db()
+    cursor = conn.cursor()
+
+    cursor.execute("""
+        SELECT e.*, c.teacher_id, c.code
+        FROM enrollments e
+        JOIN courses c ON e.course_id = c.id
+        WHERE e.id = ?
+    """, (req.enrollment_id,))
+    row = cursor.fetchone()
+    if not row:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Enrollment record not found.")
+
+    if user["role"] == "teacher" and row["teacher_id"] != user["id"]:
+        conn.close()
+        raise HTTPException(status_code=403, detail="You can only modify attendance for your assigned courses.")
+
+    held = req.classes_held if (req.classes_held is not None and req.classes_held > 0) else (row["classes_held"] or 24)
+    if req.attendance_pct is not None and req.classes_attended is None:
+        pct = max(0, min(100, int(req.attendance_pct)))
+        attended = max(0, min(held, round((pct / 100.0) * held)))
+    else:
+        attended = req.classes_attended if req.classes_attended is not None else (row["classes_attended"] or 0)
+        attended = max(0, min(held, attended))
+        pct = max(0, min(100, round((attended / held) * 100)))
+
+    cursor.execute("""
+        UPDATE enrollments
+        SET classes_held = ?, classes_attended = ?, attendance_pct = ?
+        WHERE id = ?
+    """, (held, attended, pct, req.enrollment_id))
+    conn.commit()
+    conn.close()
+
+    return {
+        "success": True,
+        "message": f"Updated {row['code']} attendance to {pct}% ({attended}/{held} classes).",
+        "attendance_pct": pct,
+        "classes_attended": attended,
+        "classes_held": held
+    }
+
+
+@app.get("/api/admit-card/eligibility")
+def get_student_admit_card_eligibility(student_id: Optional[int] = None, user: dict = Depends(require_role(["student", "cr", "hod", "admin"]))):
+    """
+    Computes admit card eligibility with subject-wise attendance thresholds (>= 75% per course):
+    - Subjects < 75% (without HOD override) are excluded individually from the Admit Card PDF.
+    - Midterm: NO fee requirement (can access eligible subjects even if fee unpaid!).
+    - Final-term: Paid fee required (or HOD fee override).
+    """
+    if student_id and student_id != user["id"] and user["role"] not in ["hod", "admin"]:
+        raise HTTPException(status_code=403, detail="Access Denied: You can only view your own admit card eligibility.")
+    target_student_id = user["id"]
+    if student_id and user["role"] in ["hod", "admin"]:
+        target_student_id = student_id
+
+    conn = database.get_db()
+    cursor = conn.cursor()
+
+    # Get student info
+    cursor.execute("SELECT * FROM users WHERE id = ?", (target_student_id,))
+    student = cursor.fetchone()
+    if not student:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Student not found")
+
+    _, overrides, subjects = _compute_subject_eligibility_for_student(cursor, target_student_id)
+    avg_att = round(sum(s["attendance_pct"] for s in subjects) / len(subjects), 1) if subjects else 0.0
+
+    # Fee status
+    cursor.execute("SELECT status FROM fee_records WHERE student_id = ? ORDER BY id DESC LIMIT 1", (target_student_id,))
+    fee_row = cursor.fetchone()
+    fee_status = fee_row["status"] if fee_row else "Paid"
+
+    # Issuance settings
+    cursor.execute("SELECT exam_type, is_issued FROM admit_card_settings")
+    settings = {r["exam_type"]: bool(r["is_issued"]) for r in cursor.fetchall()}
+    mid_issued = settings.get("midterm", True)
+    fin_issued = settings.get("final", False)
+
+    mid_att_override = any(o["override_attendance"] for o in overrides if o["exam_type"] in ["midterm", "both"])
+    fin_att_override = any(o["override_attendance"] for o in overrides if o["exam_type"] in ["final", "both"])
+    fin_fee_override = any(o["override_fee"] for o in overrides if o["exam_type"] in ["final", "both"])
+
+    mid_included = [s for s in subjects if s["is_eligible_midterm"]]
+    mid_excluded = [s for s in subjects if not s["is_eligible_midterm"]]
+    fin_included = [s for s in subjects if s["is_eligible_final"]]
+    fin_excluded = [s for s in subjects if not s["is_eligible_final"]]
+
+    # 1. Midterm Eligibility (Fee NOT required)
+    mid_eligible = len(mid_included) > 0
+    if not mid_issued:
+        mid_msg = "Midterm admit cards have not been issued yet."
+    elif not mid_eligible:
+        mid_msg = f"Ineligible: All enrolled subjects are below 75% attendance (Avg: {avg_att}%). HOD override needed."
+    elif len(mid_excluded) > 0:
+        excluded_codes = ", ".join(f"{s['code']} ({s['attendance_pct']}%)" for s in mid_excluded)
+        mid_msg = f"Partial Eligibility: {len(mid_included)}/{len(subjects)} subjects approved. Excluded (<75%): {excluded_codes}."
+    else:
+        mid_msg = f"Eligible for all {len(subjects)} enrolled subjects."
+
+    # 2. Final-term Eligibility (Requires >=75% subjects + Fee Paid or Fee Override)
+    fin_att_ok = len(fin_included) > 0
+    fin_fee_ok = (fee_status == "Paid" or fin_fee_override)
+    fin_eligible = fin_att_ok and fin_fee_ok
+    if not fin_issued:
+        fin_msg = "Final-term admit cards have not been issued yet."
+    elif not fin_att_ok and not fin_fee_ok:
+        fin_msg = f"Ineligible: All subjects <75% attendance and semester fee is unpaid."
+    elif not fin_att_ok:
+        fin_msg = f"Ineligible: All enrolled subjects are below 75% attendance (minimum 75% required)."
+    elif not fin_fee_ok:
+        fin_msg = "Ineligible: Semester fee is unpaid. Final-term admit cards require fee clearance or HOD concession."
+    elif len(fin_excluded) > 0:
+        excluded_codes = ", ".join(f"{s['code']} ({s['attendance_pct']}%)" for s in fin_excluded)
+        fin_msg = f"Partial Eligibility: {len(fin_included)}/{len(subjects)} subjects approved. Excluded (<75%): {excluded_codes}."
+    else:
+        fin_msg = f"Eligible for all {len(subjects)} enrolled subjects."
+
+    conn.close()
+
+    return {
+        "student_id": target_student_id,
+        "student_name": student["full_name"],
+        "roll_no": student["identifier"],
+        "attendance_pct": avg_att,
+        "fee_status": fee_status,
+        "subjects": subjects,
+        "midterm": {
+            "is_issued": mid_issued,
+            "is_eligible": mid_eligible,
+            "is_accessible": mid_issued and mid_eligible,
+            "attendance_overridden": mid_att_override,
+            "included_count": len(mid_included),
+            "excluded_count": len(mid_excluded),
+            "included_subjects": mid_included,
+            "excluded_subjects": mid_excluded,
+            "message": mid_msg
+        },
+        "final": {
+            "is_issued": fin_issued,
+            "is_eligible": fin_eligible,
+            "is_accessible": fin_issued and fin_eligible,
+            "attendance_overridden": fin_att_override,
+            "fee_overridden": fin_fee_override,
+            "included_count": len(fin_included),
+            "excluded_count": len(fin_excluded),
+            "included_subjects": fin_included,
+            "excluded_subjects": fin_excluded,
+            "message": fin_msg
+        },
+        "overrides": overrides
+    }
+
+@app.get("/api/admit-card/student/{exam_type}")
+def get_student_admit_card_doc(exam_type: str, student_id: Optional[int] = None, user: dict = Depends(require_role(["student", "cr", "hod", "admin"]))):
+    """
+    Returns official admit card document filtered strictly by subject-wise attendance (>= 75%).
+    Short-attendance subjects are excluded from the schedule while eligible subjects remain.
+    """
+    exam_type = exam_type.lower()
+    if exam_type not in ["midterm", "final"]:
+        raise HTTPException(status_code=400, detail="Exam type must be 'midterm' or 'final'")
+
+    if student_id and student_id != user["id"] and user["role"] not in ["hod", "admin"]:
+        raise HTTPException(status_code=403, detail="Access Denied: You can only view your own admit card.")
+    target_student_id = user["id"]
+    if student_id and user["role"] in ["hod", "admin"]:
+        target_student_id = student_id
+
+    eligibility = get_student_admit_card_eligibility(target_student_id, user)
+    check = eligibility[exam_type]
+
+    if not check["is_issued"]:
+        raise HTTPException(status_code=403, detail=f"{exam_type.capitalize()} admit cards have not been officially issued yet.")
+
+    if not check["is_eligible"]:
+        raise HTTPException(status_code=403, detail=f"Admit Card Inaccessible: {check['message']}")
+
+    conn = database.get_db()
+    cursor = conn.cursor()
+
+    cursor.execute("SELECT * FROM users WHERE id = ?", (target_student_id,))
+    student_user = dict(cursor.fetchone())
+
+    cursor.execute("""
+        SELECT a.*, u.full_name, u.identifier, u.department, u.section, u.semester
+        FROM admit_cards a
+        JOIN users u ON a.student_id = u.id
+        WHERE a.student_id = ? AND a.exam_type = ?
+        LIMIT 1
+    """, (target_student_id, exam_type))
+
+    card = cursor.fetchone()
+    if not card:
+        cursor.execute("""
+            SELECT a.*
+            FROM admit_cards a
+            WHERE a.student_id = 1 AND a.exam_type = ?
+            LIMIT 1
+        """, (exam_type,))
+        template_card = cursor.fetchone()
+        card_dict = dict(template_card)
+        card_dict["full_name"] = student_user["full_name"]
+        card_dict["identifier"] = student_user["identifier"]
+        card_dict["department"] = student_user["department"]
+        card_dict["section"] = student_user["section"]
+        card_dict["semester"] = student_user["semester"]
+        card_dict["seat_no"] = f"{'NAB' if exam_type == 'midterm' else 'AUD'}-{target_student_id:03d}"
+    else:
+        card_dict = dict(card)
+
+    conn.close()
+
+    try:
+        full_schedule = json.loads(card_dict["schedule_json"])
+    except Exception:
+        full_schedule = []
+
+    included_codes = {s["code"] for s in check["included_subjects"]}
+    subject_map = {s["code"]: s for s in eligibility["subjects"]}
+
+    filtered_schedule = []
+    excluded_schedule = []
+
+    for item in full_schedule:
+        code = item.get("code")
+        if code in included_codes:
+            subj = subject_map.get(code)
+            item_copy = dict(item)
+            if subj:
+                item_copy["attendance_pct"] = subj["attendance_pct"]
+            filtered_schedule.append(item_copy)
+        elif code in subject_map:
+            subj = subject_map[code]
+            excluded_item = dict(item)
+            excluded_item["attendance_pct"] = subj["attendance_pct"]
+            excluded_item["reason"] = subj["exclusion_reason"] or "Attendance below 75% threshold"
+            excluded_schedule.append(excluded_item)
+
+    card_dict["schedule"] = filtered_schedule
+    card_dict["excluded_schedule"] = excluded_schedule
+    card_dict["eligibility_meta"] = check
+    card_dict["subjects"] = eligibility["subjects"]
+    return card_dict
+
+
+@app.get("/api/admit-card/student/{exam_type}/pdf")
+def download_student_admit_card_pdf(exam_type: str, student_id: Optional[int] = None, user: dict = Depends(require_role(["student", "cr", "hod", "admin"]))):
+    """
+    Generates and streams the filtered official Admit Card PDF.
+    Excludes any subjects whose attendance falls below 75% (unless overridden by HOD).
+    """
+    card_dict = get_student_admit_card_doc(exam_type, student_id=student_id, user=user)
+    pdf_bytes = _generate_admit_card_pdf_bytes(card_dict, exam_type)
+    safe_roll = str(card_dict.get("identifier", "STUDENT")).replace(" ", "_")
+    filename = f"Slate_Admit_Card_{safe_roll}_{exam_type.lower()}.pdf"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'}
+    )
+
+
+@app.get("/api/admit-card/roster")
+def get_admit_card_roster(user: dict = Depends(require_role(["hod", "admin"]))):
+    """
+    Returns student roster with subject-wise attendance summary, fee status, and admit card eligibility.
+    """
+    conn = database.get_db()
+    cursor = conn.cursor()
+
+    cursor.execute("""
+        SELECT u.id, u.identifier, u.full_name, u.email, u.section, u.semester,
+               COALESCE((SELECT status FROM fee_records WHERE student_id = u.id ORDER BY id DESC LIMIT 1), 'Paid') as fee_status
+        FROM users u
+        WHERE u.role IN ('student', 'cr')
+        ORDER BY u.full_name ASC
+    """)
+    students = [dict(r) for r in cursor.fetchall()]
+
+    for s in students:
+        _, st_overrides, subjects = _compute_subject_eligibility_for_student(cursor, s["id"])
+        s["attendance_pct"] = round(sum(sub["attendance_pct"] for sub in subjects) / len(subjects), 1) if subjects else 0.0
+        s["subjects"] = subjects
+        s["subjects_total"] = len(subjects)
+        s["short_subjects"] = [sub for sub in subjects if not sub["meets_threshold"]]
+        s["has_override"] = len(st_overrides) > 0
+        s["overrides"] = st_overrides
+        mid_ok_count = sum(1 for sub in subjects if sub["is_eligible_midterm"])
+        fin_ok_count = sum(1 for sub in subjects if sub["is_eligible_final"])
+        fin_fee_ok = s["fee_status"] == "Paid" or any(o["override_fee"] for o in st_overrides if o["exam_type"] in ["final", "both"])
+        s["midterm_eligible"] = mid_ok_count > 0
+        s["final_eligible"] = (fin_ok_count > 0) and fin_fee_ok
+        s["midterm_eligible_count"] = mid_ok_count
+        s["final_eligible_count"] = fin_ok_count
+
+    conn.close()
+    return students
+
+@app.post("/api/admit-card/override")
+def grant_admit_card_override(req: GrantAdmitCardOverrideRequest, user: dict = Depends(require_role(["hod", "admin"]))):
+    conn = database.get_db()
+    cursor = conn.cursor()
+
+    cursor.execute("""
+        INSERT INTO admit_card_overrides (student_id, course_id, exam_type, override_attendance, override_fee, reason, overridden_by)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+    """, (req.student_id, req.course_id, req.exam_type, 1 if req.override_attendance else 0, 1 if req.override_fee else 0, req.reason.strip(), user["id"]))
+
+    conn.commit()
+    conn.close()
+
+    return {"success": True, "message": f"HOD Eligibility Override recorded for student ID #{req.student_id} with official audit trail."}
+
+@app.get("/api/admit-card/overrides-log")
+def get_overrides_log(user: dict = Depends(require_role(["hod", "admin"]))):
+    conn = database.get_db()
+    cursor = conn.cursor()
+    cursor.execute("""
+        SELECT ao.*, u.full_name as student_name, u.identifier as roll_no,
+               auth.full_name as authorized_by_name, c.code as course_code
+        FROM admit_card_overrides ao
+        JOIN users u ON ao.student_id = u.id
+        JOIN users auth ON ao.overridden_by = auth.id
+        LEFT JOIN courses c ON ao.course_id = c.id
+        ORDER BY ao.created_at DESC
+    """)
+    logs = [dict(r) for r in cursor.fetchall()]
+    conn.close()
+    return logs
+
+# -------------------------------------------------------------
+# 7. COURSES & WEEKLY MODULES
+# -------------------------------------------------------------
+@app.get("/api/courses")
+def get_courses(user: dict = Depends(get_current_user)):
+    conn = database.get_db()
+    cursor = conn.cursor()
+    role = user["role"]
+    user_id = user["id"]
+
+    if role in ["student", "cr"]:
+        cursor.execute("""
+            SELECT c.*, u.full_name as teacher_name, u.email as teacher_email, u.office_room,
+                   e.classes_held, e.classes_attended, e.attendance_pct, e.total_marks, e.grade
+            FROM courses c
+            JOIN enrollments e ON c.id = e.course_id
+            JOIN users u ON c.teacher_id = u.id
+            WHERE e.student_id = ?
+        """, (user_id,))
+    elif role == "teacher":
+        cursor.execute("""
+            SELECT c.*, u.full_name as teacher_name, u.email as teacher_email, u.office_room,
+                   (SELECT COUNT(e.id) FROM enrollments e WHERE e.course_id = c.id) as enrolled_count
+            FROM courses c
+            JOIN users u ON c.teacher_id = u.id
+            WHERE c.teacher_id = ?
+        """, (user_id,))
+    else: # hod or admin
+        cursor.execute("""
+            SELECT c.*, u.full_name as teacher_name, u.email as teacher_email, u.office_room,
+                   (SELECT COUNT(e.id) FROM enrollments e WHERE e.course_id = c.id) as enrolled_count
+            FROM courses c
+            LEFT JOIN users u ON c.teacher_id = u.id
+        """)
+
+    courses = [dict(row) for row in cursor.fetchall()]
+
+    for c in courses:
+        cursor.execute("""
+            SELECT id, week_number, title, description, resources_json, created_at
+            FROM modules WHERE course_id = ? ORDER BY week_number ASC
+        """, (c["id"],))
+        module_rows = cursor.fetchall()
+        modules = []
+        for m in module_rows:
+            m_dict = dict(m)
+            try:
+                m_dict["resources"] = json.loads(m_dict["resources_json"] or "[]")
+            except:
+                m_dict["resources"] = []
+            modules.append(m_dict)
+        c["modules"] = modules
+
+        # Check for section CR
+        cursor.execute("""
+            SELECT u.id, u.full_name, u.identifier, u.email, u.phone
+            FROM users u
+            JOIN enrollments e ON u.id = e.student_id
+            WHERE e.course_id = ? AND u.is_cr = 1
+            LIMIT 1
+        """, (c["id"],))
+        cr_user = cursor.fetchone()
+        c["cr"] = dict(cr_user) if cr_user else None
+
+    conn.close()
+    return courses
+
+@app.post("/api/courses/{course_id}/modules")
+def add_module(course_id: int, req: CreateModuleRequest, user: dict = Depends(require_role(["teacher", "hod", "admin"]))):
+    conn = database.get_db()
+    cursor = conn.cursor()
+
+    resources = [{
+        "title": req.resource_title,
+        "type": req.resource_type,
+        "size": "2.8 MB",
+        "file": req.resource_file
+    }]
+
+    cursor.execute("""
+        INSERT INTO modules (course_id, week_number, title, description, resources_json)
+        VALUES (?, ?, ?, ?, ?)
+    """, (course_id, req.week_number, req.title, req.description, json.dumps(resources)))
+
+    conn.commit()
+    conn.close()
+    return {"success": True, "message": "Course module and materials uploaded successfully!"}
+
+# -------------------------------------------------------------
+# 8. ASSIGNMENTS & TEACHER GRADING
+# -------------------------------------------------------------
+@app.get("/api/assignments")
+def get_assignments(user: dict = Depends(get_current_user)):
+    conn = database.get_db()
+    cursor = conn.cursor()
+    role = user["role"]
+    user_id = user["id"]
+
+    if role in ["student", "cr"]:
+        cursor.execute("""
+            SELECT a.*, c.code as course_code, c.title as course_title, u.full_name as teacher_name,
+                   s.id as submission_id, s.marks, s.feedback, s.ai_score_pct, s.human_score_pct,
+                   s.ai_classification, s.status as submission_status, s.submission_date, s.file_name as submitted_file
+            FROM assignments a
+            JOIN courses c ON a.course_id = c.id
+            JOIN users u ON c.teacher_id = u.id
+            JOIN enrollments e ON c.id = e.course_id
+            LEFT JOIN submissions s ON (a.id = s.assignment_id AND s.student_id = ?)
+            WHERE e.student_id = ?
+            ORDER BY a.due_date ASC
+        """, (user_id, user_id))
+    elif role == "teacher":
+        cursor.execute("""
+            SELECT a.*, c.code as course_code, c.title as course_title,
+                   (SELECT COUNT(s.id) FROM submissions s WHERE s.assignment_id = a.id) as submission_count,
+                   (SELECT COUNT(e.id) FROM enrollments e WHERE e.course_id = c.id) as total_students
+            FROM assignments a
+            JOIN courses c ON a.course_id = c.id
+            WHERE c.teacher_id = ?
+            ORDER BY a.due_date DESC
+        """, (user_id,))
+    else: # hod or admin
+        cursor.execute("""
+            SELECT a.*, c.code as course_code, c.title as course_title, u.full_name as teacher_name,
+                   (SELECT COUNT(s.id) FROM submissions s WHERE s.assignment_id = a.id) as submission_count
+            FROM assignments a
+            JOIN courses c ON a.course_id = c.id
+            JOIN users u ON c.teacher_id = u.id
+            ORDER BY a.due_date DESC
+        """)
+
+    assignments = [dict(row) for row in cursor.fetchall()]
+    conn.close()
+    return assignments
+
+@app.post("/api/assignments")
+def create_assignment(req: CreateAssignmentRequest, user: dict = Depends(require_role(["teacher", "hod", "admin"]))):
+    conn = database.get_db()
+    cursor = conn.cursor()
+
+    cursor.execute("""
+        INSERT INTO assignments (course_id, title, description, max_marks, ai_threshold_pct, due_date, attachment_name, attachment_content)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    """, (req.course_id, req.title, req.description, req.max_marks, req.ai_threshold_pct, req.due_date, req.attachment_name, "Brief attachment"))
+
+    conn.commit()
+    conn.close()
+    return {"success": True, "message": f"Assignment created with {req.ai_threshold_pct}% AI Threshold limit!"}
+
+@app.get("/api/teacher/submissions")
+def get_teacher_all_submissions(assignment_id: Optional[int] = None, user: dict = Depends(require_role(["teacher", "hod", "admin"]))):
+    """
+    Dedicated Submitted Assignments view endpoint for Teachers (and HOD/Admin).
+    Lists all student submissions for courses assigned to the teacher.
+    """
+    conn = database.get_db()
+    cursor = conn.cursor()
+
+    query = """
+        SELECT s.*, u.full_name as student_name, u.identifier as student_roll_no, u.email as student_email,
+               a.title as assignment_title, a.max_marks, a.ai_threshold_pct, a.due_date,
+               c.id as course_id, c.code as course_code, c.title as course_title
+        FROM submissions s
+        JOIN users u ON s.student_id = u.id
+        JOIN assignments a ON s.assignment_id = a.id
+        JOIN courses c ON a.course_id = c.id
+        WHERE 1=1
+    """
+    params = []
+    if user["role"] == "teacher":
+        query += " AND c.teacher_id = ?"
+        params.append(user["id"])
+    if assignment_id is not None:
+        query += " AND a.id = ?"
+        params.append(assignment_id)
+
+    query += " ORDER BY s.submission_date DESC"
+    cursor.execute(query, tuple(params))
+    submissions = [dict(row) for row in cursor.fetchall()]
+    conn.close()
+    return submissions
+
+
+@app.get("/api/submissions/{submission_id}/download")
+def download_submission_file(submission_id: int, user: dict = Depends(require_role(["teacher", "hod", "admin", "student", "cr"]))):
+    """Allows authorized teachers/HOD/admin (or owning student) to download the submitted file or text extract."""
+    conn = database.get_db()
+    cursor = conn.cursor()
+    cursor.execute("""
+        SELECT s.*, c.teacher_id
+        FROM submissions s
+        JOIN assignments a ON s.assignment_id = a.id
+        JOIN courses c ON a.course_id = c.id
+        WHERE s.id = ?
+    """, (submission_id,))
+    sub = cursor.fetchone()
+    conn.close()
+
+    if not sub:
+        raise HTTPException(status_code=404, detail="Submission not found.")
+
+    if user["role"] in ["student", "cr"] and sub["student_id"] != user["id"]:
+        raise HTTPException(status_code=403, detail="Access Denied: You can only download your own submissions.")
+    if user["role"] == "teacher" and sub["teacher_id"] != user["id"]:
+        raise HTTPException(status_code=403, detail="Access Denied: Submission belongs to another instructor's course.")
+
+    file_rel = sub["file_path"] or ""
+    abs_path = os.path.join(BASE_DIR, file_rel) if file_rel else ""
+    if abs_path and os.path.isfile(abs_path):
+        return FileResponse(abs_path, filename=sub["file_name"] or "submission")
+
+    fallback_text = sub["content"] or "No text preview stored."
+    safe_name = (sub["file_name"] or f"submission_{submission_id}.txt").rsplit(".", 1)[0] + "_extract.txt"
+    return Response(
+        content=fallback_text.encode("utf-8"),
+        media_type="text/plain; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{safe_name}"'}
+    )
+
+
+@app.get("/api/assignments/{assignment_id}/submissions")
+def get_assignment_submissions(assignment_id: int, user: dict = Depends(require_role(["teacher", "hod", "admin"]))):
+    conn = database.get_db()
+    cursor = conn.cursor()
+
+    cursor.execute("""
+        SELECT s.*, u.full_name as student_name, u.identifier as student_roll_no, u.email as student_email,
+               a.title as assignment_title, a.max_marks, a.ai_threshold_pct, c.code as course_code, c.teacher_id
+        FROM submissions s
+        JOIN users u ON s.student_id = u.id
+        JOIN assignments a ON s.assignment_id = a.id
+        JOIN courses c ON a.course_id = c.id
+        WHERE s.assignment_id = ?
+        ORDER BY s.submission_date DESC
+    """, (assignment_id,))
+
+    submissions = [dict(row) for row in cursor.fetchall()]
+    if user["role"] == "teacher":
+        submissions = [s for s in submissions if s["teacher_id"] == user["id"]]
+    conn.close()
+    return submissions
+
+@app.post("/api/submissions/{submission_id}/grade")
+def grade_submission(submission_id: int, req: GradeSubmissionRequest, user: dict = Depends(require_role(["teacher", "hod", "admin"]))):
+    conn = database.get_db()
+    cursor = conn.cursor()
+
+    cursor.execute("""
+        SELECT s.id, c.teacher_id
+        FROM submissions s
+        JOIN assignments a ON s.assignment_id = a.id
+        JOIN courses c ON a.course_id = c.id
+        WHERE s.id = ?
+    """, (submission_id,))
+    sub = cursor.fetchone()
+    if not sub:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Submission not found.")
+    if user["role"] == "teacher" and sub["teacher_id"] != user["id"]:
+        conn.close()
+        raise HTTPException(status_code=403, detail="Access Denied: You can only grade submissions for your assigned courses.")
+
+    cursor.execute("""
+        UPDATE submissions
+        SET marks = ?, feedback = ?, status = 'Graded', graded_by = ?
+        WHERE id = ?
+    """, (req.marks, req.feedback, user["id"], submission_id))
+
+    conn.commit()
+    conn.close()
+    return {"success": True, "message": f"Grade of {req.marks} and feedback recorded successfully!"}
+
+# -------------------------------------------------------------
+# 9. CLASS REPRESENTATIVE (CR) GOVERNANCE
+# -------------------------------------------------------------
+@app.get("/api/sections/students")
+def get_section_students(section: str = "CS-5A", user: dict = Depends(require_role(["teacher", "hod", "admin"]))):
+    conn = database.get_db()
+    cursor = conn.cursor()
+    cursor.execute("""
+        SELECT id, identifier, full_name, email, role, is_cr, section, semester, phone
+        FROM users
+        WHERE role IN ('student', 'cr') AND section = ?
+        ORDER BY full_name ASC
+    """, (section,))
+    students = [dict(row) for row in cursor.fetchall()]
+    conn.close()
+    return students
+
+@app.post("/api/cr/toggle")
+def toggle_cr(req: ToggleCRRequest, user: dict = Depends(require_role(["teacher", "hod", "admin"]))):
+    conn = database.get_db()
+    cursor = conn.cursor()
+
+    new_is_cr = 1 if req.is_cr else 0
+    new_role = "cr" if req.is_cr else "student"
+
+    cursor.execute("""
+        UPDATE users
+        SET is_cr = ?, role = ?
+        WHERE id = ?
+    """, (new_is_cr, new_role, req.student_id))
+
+    conn.commit()
+    conn.close()
+
+    action = "appointed as Class Representative (CR)" if req.is_cr else "reverted to regular student status"
+    return {"success": True, "message": f"Student has been {action} successfully."}
+
+# -------------------------------------------------------------
+# 10. ANNOUNCEMENTS (CR, TEACHER, HOD, ADMIN)
+# -------------------------------------------------------------
+@app.get("/api/announcements")
+def get_announcements():
+    conn = database.get_db()
+    cursor = conn.cursor()
+    cursor.execute("""
+        SELECT an.*, u.full_name as author_name, c.code as course_code, c.title as course_title
+        FROM announcements an
+        JOIN users u ON an.author_id = u.id
+        LEFT JOIN courses c ON an.course_id = c.id
+        ORDER BY an.created_at DESC
+    """)
+    announcements = [dict(row) for row in cursor.fetchall()]
+    conn.close()
+    return announcements
+
+@app.post("/api/announcements")
+def create_announcement(req: CreateAnnouncementRequest, user: dict = Depends(get_current_user)):
+    # Regular students CANNOT post announcements
+    if user["role"] == "student" and not user.get("is_cr"):
+        raise HTTPException(status_code=403, detail="Unauthorized: Regular students cannot post announcements. CRs, faculty, and administrators only.")
+
+    author_role = "cr" if user.get("is_cr") else user["role"]
+
+    conn = database.get_db()
+    cursor = conn.cursor()
+    cursor.execute("""
+        INSERT INTO announcements (course_id, author_id, author_role, title, content, target_scope)
+        VALUES (?, ?, ?, ?, ?, ?)
+    """, (req.course_id, user["id"], author_role, req.title, req.content, req.target_scope))
+
+    conn.commit()
+    conn.close()
+    return {"success": True, "message": "Announcement published successfully to Slate portal!"}
+
+# -------------------------------------------------------------
+# 11. COMPLAINTS (DIRECT TO HOD - STRICT PRIVACY RBAC)
+# -------------------------------------------------------------
+@app.get("/api/complaints")
+def get_complaints(user: dict = Depends(get_current_user)):
+    """
+    Strictly isolates complaints access:
+    - HOD: Views all departmental student complaints (confidential inbox).
+    - Student/CR: Views ONLY their own submitted grievances.
+    - Admin, Teacher, or any other role: Strictly 403 Forbidden.
+    """
+    conn = database.get_db()
+    cursor = conn.cursor()
+    role = user["role"]
+
+    if role == "hod":
+        cursor.execute("""
+            SELECT c.*, u.full_name as student_name, u.identifier as roll_no, u.section
+            FROM complaints c
+            JOIN users u ON c.student_id = u.id
+            ORDER BY c.created_at DESC
+        """)
+    elif role in ["student", "cr"] or user.get("is_cr") == 1:
+        cursor.execute("""
+            SELECT c.*, u.full_name as student_name, u.identifier as roll_no
+            FROM complaints c
+            JOIN users u ON c.student_id = u.id
+            WHERE c.student_id = ?
+            ORDER BY c.created_at DESC
+        """, (user["id"],))
+    else:
+        conn.close()
+        raise HTTPException(
+            status_code=403,
+            detail="Access Denied: Student complaints are strictly confidential and accessible only to the Head of Department (HOD)."
+        )
+
+    complaints = [dict(row) for row in cursor.fetchall()]
+    conn.close()
+    return complaints
+
+
+@app.get("/api/hod/complaints")
+def get_hod_complaints_inbox(user: dict = Depends(require_role(["hod"]))):
+    """
+    Dedicated HOD-only Complaint Inbox.
+    Admins, teachers, students, and all other roles are strictly forbidden (HTTP 403).
+    """
+    conn = database.get_db()
+    cursor = conn.cursor()
+    cursor.execute("""
+        SELECT c.*, u.full_name as student_name, u.identifier as roll_no, u.section
+        FROM complaints c
+        JOIN users u ON c.student_id = u.id
+        ORDER BY CASE WHEN c.status = 'Pending' THEN 1 WHEN c.status = 'Under Investigation' THEN 2 ELSE 3 END, c.created_at DESC
+    """)
+    complaints = [dict(row) for row in cursor.fetchall()]
+    conn.close()
+    return complaints
+
+
+@app.post("/api/complaints")
+def create_complaint(req: CreateComplaintRequest, user: dict = Depends(require_role(["student", "cr"]))):
+    """Only Students (and student CRs) may lodge complaints to HOD. HOD/Admin/Teacher cannot submit."""
+    conn = database.get_db()
+    cursor = conn.cursor()
+    cursor.execute("""
+        INSERT INTO complaints (student_id, category, subject, description, is_confidential, status)
+        VALUES (?, ?, ?, ?, ?, 'Pending')
+    """, (user["id"], req.category, req.subject, req.description, 1 if req.is_confidential else 0))
+
+    conn.commit()
+    conn.close()
+    return {"success": True, "message": "Your grievance has been transmitted directly to Dr. M. Haris (HOD Computer Science)."}
+
+
+@app.post("/api/complaints/{complaint_id}/respond")
+def respond_complaint(complaint_id: int, req: ResolveComplaintRequest, user: dict = Depends(require_role(["hod"]))):
+    """Strictly only HOD may review and respond to student complaints."""
+    conn = database.get_db()
+    cursor = conn.cursor()
+    resolved_at = datetime.now().strftime("%Y-%m-%d %H:%M") if req.status in ["Resolved", "Dismissed"] else None
+
+    cursor.execute("""
+        UPDATE complaints
+        SET status = ?, hod_remarks = ?, resolved_at = ?
+        WHERE id = ?
+    """, (req.status, req.hod_remarks, resolved_at, complaint_id))
+
+    conn.commit()
+    conn.close()
+    return {"success": True, "message": f"Grievance status updated to '{req.status}' with HOD official remarks recorded."}
+
+# -------------------------------------------------------------
+# 12. OFFICIAL TRANSCRIPT & FEE VOUCHERS
+# -------------------------------------------------------------
+@app.get("/api/student/transcript")
+def get_transcript(user: dict = Depends(require_role(["student", "cr"]))):
+    student_id = user["id"]
+    conn = database.get_db()
+    cursor = conn.cursor()
+
+    cursor.execute("""
+        SELECT t.*, u.full_name, u.identifier, u.department, u.section, u.semester
+        FROM transcripts t
+        JOIN users u ON t.student_id = u.id
+        WHERE t.student_id = ?
+        LIMIT 1
+    """, (student_id,))
+    trans = cursor.fetchone()
+
+    if not trans:
+        cursor.execute("""
+            SELECT t.*, u.full_name, u.identifier, u.department, u.section, u.semester
+            FROM transcripts t
+            JOIN users u ON t.student_id = u.id
+            WHERE t.student_id = 1
+            LIMIT 1
+        """)
+        trans = cursor.fetchone()
+
+    conn.close()
+    trans_dict = dict(trans)
+    try:
+        trans_dict["records"] = json.loads(trans_dict["records_json"])
+    except:
+        trans_dict["records"] = []
+    return trans_dict
+
+@app.get("/api/student/fee-voucher")
+def get_fee_voucher(user: dict = Depends(require_role(["student", "cr"]))):
+    student_id = user["id"]
+    conn = database.get_db()
+    cursor = conn.cursor()
+
+    cursor.execute("""
+        SELECT f.*, u.full_name, u.identifier, u.department, u.section, u.semester
+        FROM fee_records f
+        JOIN users u ON f.student_id = u.id
+        WHERE f.student_id = ?
+        ORDER BY f.id DESC LIMIT 1
+    """, (student_id,))
+    fee = cursor.fetchone()
+
+    if not fee:
+        cursor.execute("""
+            SELECT f.*, u.full_name, u.identifier, u.department, u.section, u.semester
+            FROM fee_records f
+            JOIN users u ON f.student_id = u.id
+            WHERE f.student_id = 1
+            ORDER BY f.id DESC LIMIT 1
+        """)
+        fee = cursor.fetchone()
+
+    conn.close()
+    return dict(fee)
+
+# -------------------------------------------------------------
+# 13. FACULTY DIRECTORY & USER PROFILE
+# -------------------------------------------------------------
+@app.get("/api/teachers")
+def get_teachers():
+    conn = database.get_db()
+    cursor = conn.cursor()
+    cursor.execute("""
+        SELECT id, identifier, full_name, email, phone, office_room, office_hours, bio, department, role
+        FROM users
+        WHERE role = 'teacher' OR role = 'hod'
+        ORDER BY full_name ASC
+    """)
+    teachers = [dict(row) for row in cursor.fetchall()]
+
+    for t in teachers:
+        cursor.execute("SELECT code, title, room, schedule FROM courses WHERE teacher_id = ?", (t["id"],))
+        t["courses"] = [dict(c) for c in cursor.fetchall()]
+
+    conn.close()
+    return teachers
+
+@app.put("/api/profile")
+def update_profile(req: UpdateProfileRequest, user: dict = Depends(get_current_user)):
+    conn = database.get_db()
+    cursor = conn.cursor()
+    cursor.execute("""
+        UPDATE users
+        SET phone = COALESCE(?, phone),
+            office_room = COALESCE(?, office_room),
+            office_hours = COALESCE(?, office_hours),
+            bio = COALESCE(?, bio)
+        WHERE id = ?
+    """, (req.phone, req.office_room, req.office_hours, req.bio, user["id"]))
+    conn.commit()
+    conn.close()
+    return {"success": True, "message": "Profile updated successfully."}
+
+@app.get("/api/timetable")
+def get_timetable(user: dict = Depends(get_current_user)):
+    schedule = [
+        {"day": "Monday", "slots": [
+            {"time": "09:00 AM - 11:00 AM", "code": "AI-402", "course": "Artificial Intelligence & Heuristics", "room": "CS Lab 3 / Online Virtual", "instructor": "Dr. Asim Farooq", "type": "Hybrid Lab"},
+            {"time": "11:30 AM - 01:00 PM", "code": "CS-301", "course": "Design & Analysis of Algorithms", "room": "Hall B-12", "instructor": "Dr. Zeeshan Tariq", "type": "Theory"}
+        ]},
+        {"day": "Tuesday", "slots": [
+            {"time": "09:00 AM - 10:30 AM", "code": "CS-305", "course": "Database Systems & Implementation", "room": "CS Lab 1", "instructor": "Prof. Sarah Khan", "type": "Lab Practical"},
+            {"time": "11:30 AM - 01:00 PM", "code": "CS-301", "course": "Design & Analysis of Algorithms", "room": "Hall B-12", "instructor": "Dr. Zeeshan Tariq", "type": "Theory"}
+        ]},
+        {"day": "Wednesday", "slots": [
+            {"time": "09:00 AM - 11:00 AM", "code": "AI-402", "course": "Artificial Intelligence & Heuristics", "room": "CS Lab 3", "instructor": "Dr. Asim Farooq", "type": "Lab Simulation"},
+            {"time": "02:00 PM - 03:30 PM", "code": "SE-401", "course": "Software Engineering & Architecture", "room": "Hall C-04", "instructor": "Dr. Asim Farooq", "type": "Theory"}
+        ]},
+        {"day": "Thursday", "slots": [
+            {"time": "11:30 AM - 01:00 PM", "code": "CS-301", "course": "Design & Analysis of Algorithms", "room": "Hall B-12", "instructor": "Dr. Zeeshan Tariq", "type": "Theory & Quiz"},
+            {"time": "02:00 PM - 04:30 PM", "code": "HU-302", "course": "Technical & Business Writing", "room": "Room 208", "instructor": "Prof. Sarah Khan", "type": "Presentation"}
+        ]},
+        {"day": "Friday", "slots": [
+            {"time": "09:00 AM - 10:30 AM", "code": "CS-305", "course": "Database Systems & Implementation", "room": "CS Lab 1", "instructor": "Prof. Sarah Khan", "type": "Theory"},
+            {"time": "10:45 AM - 12:15 PM", "code": "SE-401", "course": "Software Engineering & Architecture", "room": "Hall C-04", "instructor": "Dr. Asim Farooq", "type": "Design Studio"}
+        ]}
+    ]
+    return schedule

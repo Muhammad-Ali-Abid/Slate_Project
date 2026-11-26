@@ -1,0 +1,1690 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Slate</title>
+  
+  <!-- Inter Font -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  
+  <!-- Slate Design System CSS -->
+  <link rel="stylesheet" href="/static/css/styles.css?v=4">
+  
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+</head>
+<body>
+
+<div class="app-container">
+  
+  <!-- SIDEBAR NAVIGATION -->
+  <aside class="sidebar" id="sidebar">
+    <!-- Brand / Slate Header -->
+    <div style="padding: 18px 22px; border-bottom: 1px solid var(--border-color); display: flex; align-items: center; gap: 12px;">
+      <div style="width: 38px; height: 38px; background: linear-gradient(135deg, var(--primary), var(--accent)); border-radius: 10px; display: flex; align-items: center; justify-content: center; color: #fff; font-weight: 800; font-size: 18px; letter-spacing: -0.5px; box-shadow: 0 4px 10px rgba(37, 99, 235, 0.22);">
+        S
+      </div>
+      <div>
+        <div style="font-weight: 800; font-size: 18px; color: var(--primary); letter-spacing: 0.4px; line-height: 1.1;">Slate</div>
+        <div style="font-size: 11px; color: var(--text-secondary); font-weight: 500;">Academic Portal</div>
+      </div>
+    </div>
+
+    <!-- User Persona Preview in Sidebar -->
+    <div style="padding: 14px 20px; background: #F8FAFC; border-bottom: 1px solid var(--border-color); display: flex; align-items: center; gap: 10px;">
+      <div id="side-user-avatar" style="width: 34px; height: 34px; border-radius: 50%; background: #356AE6; color: white; display: flex; align-items: center; justify-content: center; font-weight: 600; font-size: 13px;">
+        BA
+      </div>
+      <div style="overflow: hidden; flex: 1;">
+        <div id="side-user-name" style="font-weight: 600; font-size: 13px; white-space: nowrap; text-overflow: ellipsis; overflow: hidden;">Bilal Ahmed</div>
+        <div id="side-user-role" style="font-size: 11px; color: var(--text-secondary);">Student (CS-5A)</div>
+      </div>
+    </div>
+
+    <!-- Navigation Menu Items (Organized & Grouped) -->
+    <nav style="flex: 1; overflow-y: auto; padding: 12px 0;">
+      
+      <!-- Group 1: Academic Workspace -->
+      <div class="nav-group-label">Academic Workspace</div>
+      <a class="nav-item active" data-view="dashboard">
+        <i data-lucide="layout-dashboard"></i>
+        <span>Dashboard</span>
+      </a>
+      <a class="nav-item" data-view="courses">
+        <i data-lucide="book-open"></i>
+        <span>My Courses & Modules</span>
+      </a>
+      <a class="nav-item" id="nav-student-classes" data-view="classes">
+        <i data-lucide="video"></i>
+        <span id="nav-classes-label">Online Classroom</span>
+        <span id="nav-live-indicator" class="badge badge-warning" style="margin-left: auto; font-size: 10px; display: none;">LIVE</span>
+      </a>
+      <a class="nav-item" id="nav-student-assignments" data-view="assignments">
+        <i data-lucide="file-check"></i>
+        <span>Assignments & AI Detection</span>
+      </a>
+      <a class="nav-item" id="nav-student-grades" data-view="grades">
+        <i data-lucide="award"></i>
+        <span>Grades & Feedback</span>
+      </a>
+      <a class="nav-item" id="nav-attendance-item" data-view="attendance">
+        <i data-lucide="calendar-check"></i>
+        <span id="nav-attendance-label">Subject Attendance</span>
+      </a>
+      <a class="nav-item" id="nav-timetable-item" data-view="timetable">
+        <i data-lucide="calendar"></i>
+        <span>Class Timetable</span>
+      </a>
+
+      <!-- Group 2: Semester Enrollment (Student/CR Only - Controlled by Admin) -->
+      <div id="nav-student-enrollment-group">
+        <div class="nav-group-label">Semester Management</div>
+        <a class="nav-item" id="nav-enrollment-item" data-view="enrollment">
+          <i data-lucide="clipboard-list"></i>
+          <span>Semester Enrollment</span>
+          <span id="nav-enrollment-badge" class="badge badge-primary" style="margin-left: auto; font-size: 10px;">Spring 2027</span>
+        </a>
+      </div>
+
+      <!-- Group 3: Examination & Records (Student/CR) -->
+      <div id="nav-student-docs">
+        <div class="nav-group-label">Examination & Records</div>
+        <a class="nav-item" data-view="admit-cards">
+          <i data-lucide="id-card"></i>
+          <span>Admit Cards (Mid & Final)</span>
+        </a>
+        <a class="nav-item" data-view="transcript">
+          <i data-lucide="file-text"></i>
+          <span>Official Transcript</span>
+        </a>
+        <a class="nav-item" data-view="fees">
+          <i data-lucide="receipt"></i>
+          <span>Fee Ledger & Voucher</span>
+        </a>
+      </div>
+
+      <!-- Group 4: Communication & Governance -->
+      <div class="nav-group-label">Governance & Directory</div>
+      <a class="nav-item" data-view="announcements">
+        <i data-lucide="bell"></i>
+        <span>Announcements</span>
+      </a>
+      <a class="nav-item" id="nav-student-complaints" data-view="complaints">
+        <i data-lucide="message-square-warning"></i>
+        <span>Complaint to HOD</span>
+      </a>
+      <a class="nav-item" data-view="faculty">
+        <i data-lucide="users"></i>
+        <span>Faculty Directory</span>
+      </a>
+
+      <!-- Role Specific: Class Representative Desk -->
+      <div id="nav-cr-desk" style="display: none;">
+        <div class="nav-group-label">CR Administration</div>
+        <a class="nav-item" data-view="cr-desk">
+          <i data-lucide="megaphone"></i>
+          <span>CR Announcements</span>
+        </a>
+      </div>
+
+      <!-- Role Specific: Teacher Desk -->
+      <div id="nav-teacher-desk" style="display: none;">
+        <div class="nav-group-label">Faculty Controls</div>
+        <a class="nav-item" data-view="teacher-classes">
+          <i data-lucide="presentation"></i>
+          <span>Host & Schedule Class</span>
+        </a>
+        <a class="nav-item" data-view="teacher-grading">
+          <i data-lucide="check-square"></i>
+          <span>Submitted Assignments</span>
+        </a>
+        <a class="nav-item" data-view="manage-crs">
+          <i data-lucide="user-check"></i>
+          <span>Designate Section CRs</span>
+        </a>
+      </div>
+
+      <!-- Role Specific: HOD Desk -->
+      <div id="nav-hod-desk" style="display: none;">
+        <div class="nav-group-label">HOD Oversight</div>
+        <a class="nav-item" data-view="hod-overrides">
+          <i data-lucide="shield-alert"></i>
+          <span>Admit Card Overrides</span>
+        </a>
+        <a class="nav-item" data-view="hod-complaints">
+          <i data-lucide="inbox"></i>
+          <span>Complaint Inbox (HOD)</span>
+        </a>
+        <a class="nav-item" data-view="manage-crs">
+          <i data-lucide="user-check"></i>
+          <span>Designate Section CRs</span>
+        </a>
+      </div>
+
+      <!-- Role Specific: Administrator Panel -->
+      <div id="nav-admin-desk" style="display: none;">
+        <div class="nav-group-label">Administrator Control</div>
+        <a class="nav-item" data-view="admin-enrollment">
+          <i data-lucide="sliders"></i>
+          <span>Enrollment & Courses</span>
+        </a>
+        <a class="nav-item" data-view="admin-admit-control">
+          <i data-lucide="file-check-2"></i>
+          <span>Admit Card Issuance</span>
+        </a>
+        <a class="nav-item" data-view="manage-crs">
+          <i data-lucide="user-check"></i>
+          <span>Designate Section CRs</span>
+        </a>
+      </div>
+    </nav>
+
+    <!-- Bottom Actions / Profile & Authentication -->
+    <div style="padding: 12px 16px; border-top: 1px solid var(--border-color); background: #FDFDFE; display: flex; align-items: center; justify-content: space-between; gap: 6px;">
+      <a class="nav-item" data-view="profile" style="padding: 4px 6px; margin: 0; border: none; flex: 1;">
+        <i data-lucide="user"></i>
+        <span>My Profile</span>
+      </a>
+      <button class="btn btn-secondary" style="padding: 5px 9px; font-size: 11.5px;" onclick="app.showAuthModal('login')" title="Sign In / Sign Up">
+        <i data-lucide="log-in" style="width: 13px; height: 13px;"></i>
+        <span>Auth</span>
+      </button>
+      <button id="btn-sidebar-logout" class="btn btn-secondary" style="padding: 5px 8px; font-size: 11.5px;" onclick="app.handleLogout()" title="Log Out">
+        <i data-lucide="log-out" style="width: 13px; height: 13px;"></i>
+      </button>
+    </div>
+  </aside>
+
+  <!-- MAIN VIEWPORT WRAPPER -->
+  <div class="main-wrapper">
+    
+    <!-- TOP NAVIGATION BAR -->
+    <header class="topbar">
+      <!-- Breadcrumb / Active Page Title -->
+      <div style="display: flex; align-items: center; gap: 16px;">
+        <button id="mobile-toggle" class="btn btn-secondary" style="display: none; padding: 6px 10px;">
+          <i data-lucide="menu"></i>
+        </button>
+        <div>
+          <span style="font-size: 11px; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.05em;">Slate • Fall 2026</span>
+          <h2 id="page-title" style="font-size: 18px; font-weight: 600; margin: 0; color: var(--text-main);">Dashboard</h2>
+        </div>
+      </div>
+
+      <!-- Top Right Controls: Persona Switcher, Monitoring Mode Badge, Profile -->
+      <div style="display: flex; align-items: center; gap: 14px;">
+        
+        <!-- Quick Role Switcher Pill (Great for Demoing all Personas in Slate!) -->
+        <div style="display: flex; align-items: center; gap: 8px; background: #F1F5F9; padding: 4px 10px; border-radius: 8px; border: 1px solid var(--border-color);">
+          <i data-lucide="user-cog" style="width: 15px; height: 15px; color: var(--secondary);"></i>
+          <span style="font-size: 12px; font-weight: 600; color: var(--secondary);">Persona:</span>
+          <select id="role-switcher-select" class="form-select" style="padding: 3px 8px; font-size: 12px; border: none; background: transparent; cursor: pointer; font-weight: 600; color: var(--primary);">
+            <option value="student">Student (Bilal Ahmed - FA22-BCS-042)</option>
+            <option value="FA22-BCS-105">Student (Zubair Tariq - FA22-BCS-105)</option>
+            <option value="cr">Class Representative (Ayesha Malik - CR CS-5A)</option>
+            <option value="teacher">Professor (Dr. Asim Farooq - Faculty)</option>
+            <option value="hod">HOD (Dr. M. Haris - Head of Department)</option>
+            <option value="admin">Administrator (Registrar Office)</option>
+          </select>
+        </div>
+
+        <!-- Role Badge -->
+        <span id="top-role-badge" class="badge badge-accent">Student</span>
+
+        <!-- Notifications Trigger -->
+        <button id="btn-notifications" class="btn btn-secondary" style="padding: 8px; border-radius: 50%;" title="Announcements" onclick="app.navigateTo('announcements')">
+          <i data-lucide="bell" style="width: 16px; height: 16px;"></i>
+        </button>
+      </div>
+    </header>
+
+    <!-- CONTENT DISPLAY AREA -->
+    <main class="content-area">
+      
+      <!-- VIEW: DASHBOARD (CLEANED UP & DE-CLUTTERED) -->
+      <section id="view-dashboard" class="page-view">
+        
+        <!-- Live Class Banner Alert if live class running -->
+        <div id="dashboard-live-class-banner" class="card" style="display: none; background: linear-gradient(135deg, #1E293B, #0F172A); color: white; border: none; margin-bottom: 20px;">
+          <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 14px;">
+            <div style="display: flex; align-items: center; gap: 14px;">
+              <div style="width: 44px; height: 44px; border-radius: 50%; background: #DC2626; display: flex; align-items: center; justify-content: center; animation: pulse 2s infinite;">
+                <i data-lucide="video" style="width: 22px; height: 22px; color: white;"></i>
+              </div>
+              <div>
+                <span class="badge badge-error" style="font-size: 11px;">LIVE ONLINE CLASS IN PROGRESS</span>
+                <h3 id="live-banner-title" style="color: white; margin: 4px 0; font-size: 15px;">AI-402: Live Session - A* Search Algorithm</h3>
+                <p id="live-banner-desc" style="color: #94A3B8; font-size: 12.5px; margin: 0;">Conducted by Dr. Asim Farooq • Real-time interactive session</p>
+              </div>
+            </div>
+            <button class="btn btn-accent" style="background: #2563EB; font-weight: 600;" onclick="app.joinLiveClassFromBanner()">
+              <i data-lucide="radio"></i>
+              <span id="live-banner-btn-text">Join Live Classroom</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Welcome Banner -->
+        <div class="card" style="background: #FFFFFF; margin-bottom: 20px; border-left: 4px solid var(--accent); padding: 18px 24px;">
+          <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px;">
+            <div>
+              <h1 id="welcome-greeting" style="font-size: 21px; margin-bottom: 4px;">Welcome to Slate, Bilal Ahmed!</h1>
+              <p id="welcome-subtext" class="text-secondary" style="font-size: 13px;">
+                Bachelor of Science in Computer Science • Fall 2026 Academic Session
+              </p>
+            </div>
+            <div id="dashboard-quick-actions" style="display: flex; gap: 10px; flex-wrap: wrap;">
+              <button class="btn btn-accent" onclick="app.showSubmitAssignmentModal()">
+                <i data-lucide="file-up"></i>
+                <span>Upload Assignment</span>
+              </button>
+              <button class="btn btn-secondary" onclick="app.navigateTo('classes')">
+                <i data-lucide="video"></i>
+                <span>Virtual Classes</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 4 Compact Stat Cards Grid -->
+        <div id="dashboard-stat-cards" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; margin-bottom: 22px;">
+          <!-- Populated dynamically -->
+        </div>
+
+        <!-- Two Column Main Content Grid -->
+        <div style="display: grid; grid-template-columns: 1.8fr 1.2fr; gap: 20px;">
+          
+          <!-- Left Column: Active Courses & Deadlines -->
+          <div>
+            <div class="card" style="margin-bottom: 20px;">
+              <div class="card-header">
+                <h3>My Enrolled Courses</h3>
+                <a href="#" onclick="app.navigateTo('courses'); return false;" style="font-size: 12.5px; color: var(--accent); font-weight: 600; text-decoration: none;">View All &rarr;</a>
+              </div>
+              <div id="dashboard-courses-list" style="display: flex; flex-direction: column; gap: 10px;">
+                <!-- Dynamically populated -->
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <h3>Upcoming Assignment Deadlines</h3>
+                <span class="badge badge-warning">AI File Check Enforced</span>
+              </div>
+              <div id="dashboard-deadlines-list" style="display: flex; flex-direction: column; gap: 10px;">
+                <!-- Dynamically populated -->
+              </div>
+            </div>
+          </div>
+
+          <!-- Right Column: Official Announcements & Slate Integrity Info -->
+          <div>
+            <div class="card" style="margin-bottom: 20px;">
+              <div class="card-header">
+                <h3>Recent Announcements</h3>
+                <span class="text-caption">Official Circulars</span>
+              </div>
+              <div id="dashboard-announcements-list" style="display: flex; flex-direction: column; gap: 12px;">
+                <!-- Dynamically populated -->
+              </div>
+            </div>
+
+            <!-- Slate Academic AI Policy Card -->
+            <div class="card" style="background-color: #FAFCFE; border-left: 3px solid var(--primary);">
+              <h3 style="font-size: 13.5px; margin-bottom: 8px;">Slate Academic Document Integrity</h3>
+              <p style="font-size: 12px; color: var(--secondary); margin-bottom: 10px; line-height: 1.4;">
+                Slate uses automated document analysis for PDF, DOCX, and TXT uploads. Detection scores are probabilistic estimates. Submissions exceeding the instructor threshold are blocked until revised.
+              </p>
+              <div style="display: flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 600; color: var(--success);">
+                <i data-lucide="shield-check" style="width: 15px; height: 15px;"></i>
+                <span>File-Based Integrity Verified</span>
+              </div>
+            </div>
+          </div>
+
+        </div>
+      </section>
+
+      <!-- VIEW: COURSES & MODULES -->
+      <section id="view-courses" class="page-view" style="display: none;">
+        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px;">
+          <div>
+            <h2>Course Modules & Learning Materials</h2>
+            <p class="text-secondary" style="font-size: 13px;">Weekly syllabus, presentation slides, recorded lectures, and reading references.</p>
+          </div>
+          <div id="course-action-buttons"></div>
+        </div>
+
+        <div id="courses-grid-container" style="display: flex; flex-direction: column; gap: 18px;">
+          <!-- Course cards populated dynamically -->
+        </div>
+      </section>
+
+      <!-- VIEW: ONLINE CLASSROOM & VIRTUAL SESSIONS (SECTION 2) -->
+      <section id="view-classes" class="page-view" style="display: none;">
+        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px; flex-wrap: wrap; gap: 12px;">
+          <div>
+            <h2>Slate Virtual Classroom & Online Classes</h2>
+            <p class="text-secondary" style="font-size: 13px;">Attend live lectures, participate in video sessions, or observe classes with monitoring privileges.</p>
+          </div>
+          <div style="display: flex; gap: 10px;">
+            <button id="btn-create-class" class="btn btn-primary" style="display: none;" onclick="app.showCreateClassModal()">
+              <i data-lucide="plus-circle"></i>
+              <span>Schedule / Host Class</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Monitoring Privileges Alert for HOD & Admin -->
+        <div id="class-monitoring-alert" class="card" style="display: none; background: #F5F3FF; border-left: 4px solid var(--monitor); margin-bottom: 20px; padding: 14px 18px;">
+          <div style="display: flex; align-items: center; gap: 10px;">
+            <i data-lucide="shield" style="width: 20px; height: 20px; color: var(--monitor);"></i>
+            <div>
+              <strong style="color: var(--monitor); font-size: 13.5px;">Universal Monitoring Privileges Active</strong>
+              <div style="font-size: 12px; color: var(--secondary);">
+                As <span id="monitoring-role-text">Administrator / HOD</span>, you can enter any ongoing live class independently without teacher invitation. You will be placed in silent monitoring mode.
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div id="classes-list-container" style="display: flex; flex-direction: column; gap: 16px;">
+          <!-- Online classes populated here -->
+        </div>
+      </section>
+
+      <!-- VIEW: ASSIGNMENTS & FILE-BASED AI DETECTION (SECTION 3) -->
+      <section id="view-assignments" class="page-view" style="display: none;">
+        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px; flex-wrap: wrap; gap: 12px;">
+          <div>
+            <h2>Assignments & File-Based AI Integrity Detection</h2>
+            <p class="text-secondary" style="font-size: 13px;">Upload assignments as PDF, DOCX, or TXT documents. Real-time document parsing and integrity analysis.</p>
+          </div>
+          <div style="display: flex; gap: 10px;">
+            <button id="btn-create-assignment" class="btn btn-primary" style="display: none;" onclick="app.showCreateAssignmentModal()">
+              <i data-lucide="plus-circle"></i>
+              <span>Create Assignment</span>
+            </button>
+            <button class="btn btn-accent" onclick="app.showSubmitAssignmentModal()">
+              <i data-lucide="file-up"></i>
+              <span>Upload Document for AI Check</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Assignments Table -->
+        <div class="data-table-container">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Course</th>
+                <th>Assignment Title</th>
+                <th>Due Date</th>
+                <th>Max Marks</th>
+                <th>AI Threshold</th>
+                <th>Status</th>
+                <th>AI Likelihood</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="assignments-table-body">
+              <!-- Dynamically populated -->
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- VIEW: SEMESTER ENROLLMENT (SECTION 4 - ADMIN CONTROLLED) -->
+      <section id="view-enrollment" class="page-view" style="display: none;">
+        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px; flex-wrap: wrap; gap: 12px;">
+          <div>
+            <h2>Semester Course Enrollment</h2>
+            <p class="text-secondary" style="font-size: 13px;">Browse and register for officially issued courses for the upcoming academic semester.</p>
+          </div>
+          <div id="enrollment-admin-action"></div>
+        </div>
+
+        <!-- Enrollment Status Alert Banner -->
+        <div id="enrollment-status-card" class="card" style="margin-bottom: 20px;">
+          <!-- Populated dynamically: Active or Disabled with Tooltip -->
+        </div>
+
+        <!-- Enrolled Courses for Next Semester (if any) -->
+        <div id="my-new-enrollments-container" style="display: none; margin-bottom: 24px;">
+          <h3 style="margin-bottom: 12px;">My Registered Courses (Spring 2027)</h3>
+          <div id="my-new-enrollments-list" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px;"></div>
+        </div>
+
+        <!-- Available Courses Catalog -->
+        <div class="card">
+          <div class="card-header">
+            <h3>Published Course Catalog (Spring 2027)</h3>
+            <span class="badge badge-accent">Semester 6</span>
+          </div>
+          <div id="offered-courses-grid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px;">
+            <!-- Offered courses cards populated here -->
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW: ADMIT CARDS MANAGEMENT (SECTION 5 - MIDTERM & FINAL-TERM) -->
+      <section id="view-admit-cards" class="page-view" style="display: none;">
+        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; flex-wrap: wrap; gap: 12px;" class="no-print">
+          <div>
+            <h2>Examination Admit Card (Roll Number Slip)</h2>
+            <p class="text-secondary" style="font-size: 13px;">Subject-filtered admit card generation for Midterm and Final-Term examinations (minimum 75% subject attendance required).</p>
+          </div>
+          <div style="display: flex; gap: 10px;">
+            <button id="btn-download-admit-pdf" class="btn btn-accent" onclick="app.downloadAdmitCardPDF()">
+              <i data-lucide="file-down"></i>
+              <span>Download Admit Card PDF</span>
+            </button>
+            <button class="btn btn-primary" onclick="window.print()">
+              <i data-lucide="printer"></i>
+              <span>Print Official Admit Card</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Dual Tabs: Midterm vs Final-Term -->
+        <div class="no-print" style="display: flex; gap: 8px; border-bottom: 2px solid var(--border-color); margin-bottom: 20px;">
+          <button id="tab-admit-midterm" class="btn btn-accent" style="border-radius: 6px 6px 0 0; padding: 10px 20px;" onclick="app.switchAdmitTab('midterm')">
+            Midterm Examination
+          </button>
+          <button id="tab-admit-final" class="btn btn-secondary" style="border-radius: 6px 6px 0 0; padding: 10px 20px;" onclick="app.switchAdmitTab('final')">
+            Final-Term Examination
+          </button>
+        </div>
+
+        <!-- Eligibility Status Card -->
+        <div id="admit-eligibility-card" class="card no-print" style="margin-bottom: 20px;">
+          <!-- Populated dynamically with attendance %, fee status, and override audit notes -->
+        </div>
+
+        <!-- Official Printable Admit Card Container -->
+        <div id="admit-card-doc-container" class="official-doc">
+          <!-- Populated dynamically -->
+        </div>
+      </section>
+
+      <!-- VIEW: HOD ADMIT CARD OVERRIDES & ROSTER (SECTION 5.4 - 5.5) -->
+      <section id="view-hod-overrides" class="page-view" style="display: none;">
+        <div style="margin-bottom: 20px;">
+          <h2>HOD Examination Eligibility Override & Audit Desk</h2>
+          <p class="text-secondary" style="font-size: 13px;">
+            Grant individual exceptions for attendance (&lt;75%) or fee restrictions with mandatory audit trail logging.
+          </p>
+        </div>
+
+        <div class="card" style="margin-bottom: 24px;">
+          <div class="card-header">
+            <h3>Department Student Eligibility Roster (Section CS-5A)</h3>
+            <span class="badge badge-primary">Fall 2026</span>
+          </div>
+          <div class="data-table-container" style="border: none;">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Roll No</th>
+                  <th>Student Name</th>
+                  <th>Attendance %</th>
+                  <th>Fee Status</th>
+                  <th>Midterm Eligible</th>
+                  <th>Final Eligible</th>
+                  <th>Exceptions</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="hod-roster-table-body">
+                <!-- Dynamically populated -->
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Override Audit Trail Log -->
+        <div class="card">
+          <div class="card-header">
+            <h3>Official Override Audit Trail & Authorization Log</h3>
+          </div>
+          <div class="data-table-container" style="border: none;">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Timestamp</th>
+                  <th>Student</th>
+                  <th>Exam Type</th>
+                  <th>Overridden Scope</th>
+                  <th>Authorized Officer</th>
+                  <th>Mandatory Reason / Notes</th>
+                </tr>
+              </thead>
+              <tbody id="hod-overrides-log-table">
+                <!-- Dynamically populated -->
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW: ADMIN ENROLLMENT CONTROL (SECTION 4) -->
+      <section id="view-admin-enrollment" class="page-view" style="display: none;">
+        <div style="margin-bottom: 20px;">
+          <h2>Administrator Enrollment & Course Issuance Management</h2>
+          <p class="text-secondary" style="font-size: 13px;">Configure enrollment window dates, toggle student access, and publish new semester courses.</p>
+        </div>
+
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px;">
+          <!-- Enrollment Configuration Form -->
+          <div class="card">
+            <h3 style="margin-bottom: 14px;">Enrollment Availability Settings</h3>
+            <form id="admin-enrollment-settings-form" onsubmit="app.handleSaveEnrollmentSettings(event)">
+              <div class="form-group">
+                <label class="form-label">Semester Name</label>
+                <input type="text" id="admin-enroll-semester" class="form-input" value="Spring 2027" required>
+              </div>
+              <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
+                <div class="form-group">
+                  <label class="form-label">Opening Date</label>
+                  <input type="date" id="admin-enroll-start" class="form-input" required>
+                </div>
+                <div class="form-group">
+                  <label class="form-label">Closing Date</label>
+                  <input type="date" id="admin-enroll-end" class="form-input" required>
+                </div>
+              </div>
+              <div class="form-group">
+                <label class="form-label">Enrollment Status</label>
+                <select id="admin-enroll-status-toggle" class="form-select">
+                  <option value="1">Enabled / Open to Students</option>
+                  <option value="0">Disabled / Closed (Displays Tooltip)</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label class="form-label">Announcement Notes for Students</label>
+                <textarea id="admin-enroll-notes" class="form-textarea" rows="2"></textarea>
+              </div>
+              <button type="submit" class="btn btn-primary" style="width: 100%;">Save Enrollment Settings</button>
+            </form>
+          </div>
+
+          <!-- Publish New Course Form -->
+          <div class="card">
+            <h3 style="margin-bottom: 14px;">Publish New Course for Semester</h3>
+            <form id="admin-publish-course-form" onsubmit="app.handlePublishNewCourse(event)">
+              <div style="display: grid; grid-template-columns: 1fr 2fr; gap: 12px;">
+                <div class="form-group">
+                  <label class="form-label">Course Code</label>
+                  <input type="text" id="admin-new-course-code" class="form-input" placeholder="CS-411" required>
+                </div>
+                <div class="form-group">
+                  <label class="form-label">Course Title</label>
+                  <input type="text" id="admin-new-course-title" class="form-input" placeholder="Natural Language Processing" required>
+                </div>
+              </div>
+              <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
+                <div class="form-group">
+                  <label class="form-label">Credit Hours</label>
+                  <input type="number" id="admin-new-course-credits" class="form-input" value="3" min="1" max="5" required>
+                </div>
+                <div class="form-group">
+                  <label class="form-label">Assigned Faculty</label>
+                  <input type="text" id="admin-new-course-teacher" class="form-input" placeholder="Dr. Asim Farooq" required>
+                </div>
+              </div>
+              <div class="form-group">
+                <label class="form-label">Description / Syllabus</label>
+                <textarea id="admin-new-course-desc" class="form-textarea" rows="2" placeholder="Course learning objectives..." required></textarea>
+              </div>
+              <button type="submit" class="btn btn-accent" style="width: 100%;">Publish & Issue Course</button>
+            </form>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW: ADMIN ADMIT CARD ISSUANCE CONTROL (SECTION 5.1) -->
+      <section id="view-admin-admit-control" class="page-view" style="display: none;">
+        <div style="margin-bottom: 20px;">
+          <h2>Institutional Admit Card Issuance Control</h2>
+          <p class="text-secondary" style="font-size: 13px;">Officially issue or withhold Midterm and Final-term examination slips platform-wide.</p>
+        </div>
+
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px;">
+          <div class="card">
+            <h3>Midterm Examination Admit Cards</h3>
+            <p class="text-secondary" style="font-size: 12.5px; margin: 8px 0 16px;">
+              Midterm admit cards require 75% attendance. Fee payment is NOT required for Midterm slips.
+            </p>
+            <div style="display: flex; align-items: center; justify-content: space-between;">
+              <span id="admin-midterm-status-badge" class="badge badge-success">Currently Issued</span>
+              <button id="btn-toggle-midterm-issuance" class="btn btn-secondary" onclick="app.toggleAdmitCardIssuance('midterm')">
+                Withdraw Midterm Cards
+              </button>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>Final-Term Examination Admit Cards</h3>
+            <p class="text-secondary" style="font-size: 12.5px; margin: 8px 0 16px;">
+              Final-term admit cards require 75% attendance AND cleared semester fee dues.
+            </p>
+            <div style="display: flex; align-items: center; justify-content: space-between;">
+              <span id="admin-final-status-badge" class="badge badge-warning">Currently Not Issued</span>
+              <button id="btn-toggle-final-issuance" class="btn btn-accent" onclick="app.toggleAdmitCardIssuance('final')">
+                Issue Final-Term Cards
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- PRESERVED VIEWS: GRADES, TIMETABLE, TRANSCRIPT, FEES, COMPLAINTS, FACULTY, ANNOUNCEMENTS, PROFILE -->
+      <!-- VIEW: GRADES & RESULTS -->
+      <section id="view-grades" class="page-view" style="display: none;">
+        <div style="margin-bottom: 20px;">
+          <h2>Grades, Feedback & Academic Performance</h2>
+          <p class="text-secondary" style="font-size: 13px;">Detailed evaluation sheets, sessional marks, and constructive instructor feedback.</p>
+        </div>
+
+        <div class="card" style="margin-bottom: 24px;">
+          <div style="display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--border-color); padding-bottom: 14px; margin-bottom: 16px;">
+            <div>
+              <h3 style="font-size: 15px;">Semester Performance Summary</h3>
+              <p class="text-caption">Bachelor of Science in Computer Science • Fall 2026</p>
+            </div>
+            <div style="display: flex; gap: 20px;">
+              <div style="text-align: right;">
+                <span class="text-caption">Current CGPA</span>
+                <div style="font-size: 20px; font-weight: 700; color: var(--accent);">3.66 / 4.0</div>
+              </div>
+              <div style="text-align: right;">
+                <span class="text-caption">Earned Credits</span>
+                <div style="font-size: 20px; font-weight: 700; color: var(--primary);">64 CH</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="data-table-container" style="border: none;">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Course Code & Title</th>
+                  <th>Attendance</th>
+                  <th>Midterm (25)</th>
+                  <th>Sessional (25)</th>
+                  <th>Final (50)</th>
+                  <th>Total (100)</th>
+                  <th>Grade</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody id="grades-table-body"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <h3 style="margin-bottom: 14px;">Evaluations & Instructor Feedback</h3>
+        <div id="grades-feedback-list" style="display: flex; flex-direction: column; gap: 12px;"></div>
+      </section>
+
+      <!-- VIEW: SUBJECT-WISE ATTENDANCE -->
+      <section id="view-attendance" class="page-view" style="display: none;">
+        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px; flex-wrap: wrap; gap: 12px;">
+          <div>
+            <h2 id="attendance-view-heading">Individual Subject Attendance</h2>
+            <p id="attendance-view-subtitle" class="text-secondary" style="font-size: 13px;">
+              Attendance is tracked individually for each enrolled subject. Subjects below 75% are excluded from Examination Admit Cards.
+            </p>
+          </div>
+          <span class="badge badge-primary">Minimum Exam Threshold: 75% Per Subject</span>
+        </div>
+
+        <div id="attendance-summary-banner" style="margin-bottom: 20px;"></div>
+        <div id="attendance-subjects-container"></div>
+      </section>
+
+      <!-- VIEW: TIMETABLE -->
+      <section id="view-timetable" class="page-view" style="display: none;">
+        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px;">
+          <div>
+            <h2>Weekly Class Schedule & Venues</h2>
+            <p class="text-secondary" style="font-size: 13px;">Section CS-5A • Computer Science & Information Technology</p>
+          </div>
+          <button class="btn btn-secondary no-print" onclick="window.print()">
+            <i data-lucide="printer"></i>
+            <span>Print Schedule</span>
+          </button>
+        </div>
+        <div id="timetable-schedule-container" style="display: flex; flex-direction: column; gap: 16px;"></div>
+      </section>
+
+      <!-- VIEW: ACADEMIC TRANSCRIPT -->
+      <section id="view-transcript" class="page-view" style="display: none;">
+        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px;" class="no-print">
+          <div>
+            <h2>Official Academic Transcript</h2>
+            <p class="text-secondary" style="font-size: 13px;">Verified grade sheet issued by Slate Registrar.</p>
+          </div>
+          <button class="btn btn-primary" onclick="window.print()">
+            <i data-lucide="printer"></i>
+            <span>Download / Print Transcript</span>
+          </button>
+        </div>
+        <div id="transcript-container" class="official-doc"></div>
+      </section>
+
+      <!-- VIEW: FEE LEDGER & VOUCHER -->
+      <section id="view-fees" class="page-view" style="display: none;">
+        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px;" class="no-print">
+          <div>
+            <h2>Fee Ledger & Bank Challan Voucher</h2>
+            <p class="text-secondary" style="font-size: 13px;">View dues, status, and download the university triplicate bank voucher.</p>
+          </div>
+          <button class="btn btn-primary" onclick="window.print()">
+            <i data-lucide="printer"></i>
+            <span>Print Fee Challan (Triplicate)</span>
+          </button>
+        </div>
+
+        <div class="card no-print" style="margin-bottom: 24px;">
+          <div style="display: flex; align-items: center; justify-content: space-between;">
+            <div>
+              <span class="text-caption">Semester Dues Record</span>
+              <h3 id="fee-summary-amount" style="font-size: 22px; color: var(--primary); margin: 4px 0;">PKR 145,000</h3>
+              <p style="font-size: 13px; color: var(--secondary);">Challan No: <strong id="fee-summary-challan">CH-2026-F-04289</strong></p>
+            </div>
+            <div>
+              <span id="fee-summary-status-badge" class="badge badge-success" style="font-size: 14px; padding: 6px 14px;">PAID</span>
+            </div>
+          </div>
+        </div>
+
+        <div id="fee-voucher-triplicate-container"></div>
+      </section>
+
+      <!-- VIEW: COMPLAINTS (STUDENT ONLY) -->
+      <section id="view-complaints" class="page-view" style="display: none;">
+        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px;">
+          <div>
+            <h2>Complaint to HOD</h2>
+            <p class="text-secondary" style="font-size: 13px;">Submit confidential academic or administrative complaints directly to Dr. M. Haris (Head of Department).</p>
+          </div>
+          <button id="btn-lodge-complaint" class="btn btn-primary" onclick="app.showComplaintModal()">
+            <i data-lucide="plus-circle"></i>
+            <span>Submit Complaint to HOD</span>
+          </button>
+        </div>
+
+        <div class="card no-lift">
+          <div class="card-header">
+            <h3>My Submitted Complaints & HOD Responses</h3>
+            <span class="badge badge-primary">Private to You & HOD</span>
+          </div>
+          <div id="complaints-list-container" style="display: flex; flex-direction: column; gap: 14px;"></div>
+        </div>
+      </section>
+
+      <!-- VIEW: FACULTY DIRECTORY -->
+      <section id="view-faculty" class="page-view" style="display: none;">
+        <div style="margin-bottom: 20px;">
+          <h2>Department Faculty Directory & Consultation Hours</h2>
+          <p class="text-secondary" style="font-size: 13px;">Contact details, cabin numbers, consultation timings, and academic biographies.</p>
+        </div>
+        <div id="faculty-grid-container" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 18px;"></div>
+      </section>
+
+      <!-- VIEW: ANNOUNCEMENTS -->
+      <section id="view-announcements" class="page-view" style="display: none;">
+        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px;">
+          <div>
+            <h2>Campus & Course Announcements</h2>
+            <p class="text-secondary" style="font-size: 13px;">Official updates from Department HOD, Instructors, and Section CR.</p>
+          </div>
+          <button id="btn-post-announcement" class="btn btn-primary" style="display: none;" onclick="app.showAnnouncementModal()">
+            <i data-lucide="plus"></i>
+            <span>Post Announcement</span>
+          </button>
+        </div>
+        <div id="announcements-full-list" style="display: flex; flex-direction: column; gap: 16px;"></div>
+      </section>
+
+      <!-- VIEW: CR DESK -->
+      <section id="view-cr-desk" class="page-view" style="display: none;">
+        <div class="card" style="border-left: 4px solid var(--accent); margin-bottom: 24px;">
+          <div style="display: flex; align-items: center; justify-content: space-between;">
+            <div>
+              <span class="badge badge-accent">Authorized Role</span>
+              <h2 style="margin: 6px 0;">Class Representative (CR) Desk</h2>
+              <p class="text-secondary" style="font-size: 13px;">
+                You are authorized to publish official class announcements for Section CS-5A.
+              </p>
+            </div>
+            <button class="btn btn-accent" onclick="app.showAnnouncementModal('cr')">
+              <i data-lucide="megaphone"></i>
+              <span>Post CR Announcement</span>
+            </button>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-header">
+            <h3>Announcements Published by Section CR</h3>
+          </div>
+          <div id="cr-announcements-list" style="display: flex; flex-direction: column; gap: 12px;"></div>
+        </div>
+      </section>
+
+      <!-- VIEW: TEACHER VIRTUAL CLASS STUDIO & SCHEDULE -->
+      <section id="view-teacher-classes" class="page-view" style="display: none;">
+        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px; flex-wrap: wrap; gap: 12px;">
+          <div>
+            <h2>Virtual Classroom Studio &amp; Schedule</h2>
+            <p class="text-secondary" style="font-size: 13px;">Start an immediate live virtual class or schedule upcoming lecture sessions for your assigned courses.</p>
+          </div>
+          <div style="display: flex; gap: 10px;">
+            <button class="btn btn-secondary" onclick="app.showCreateClassModal(false)">
+              <i data-lucide="calendar-plus"></i>
+              <span>Schedule Class</span>
+            </button>
+            <button class="btn btn-accent" onclick="app.showCreateClassModal(true)">
+              <i data-lucide="radio"></i>
+              <span>Start Live Class Now</span>
+            </button>
+          </div>
+        </div>
+
+        <div id="teacher-classes-list-container" style="display: flex; flex-direction: column; gap: 16px;">
+          <!-- Teacher classes populated dynamically -->
+        </div>
+      </section>
+
+      <!-- VIEW: TEACHER SUBMITTED ASSIGNMENTS & EVALUATION -->
+      <section id="view-teacher-grading" class="page-view" style="display: none;">
+        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px; flex-wrap: wrap; gap: 12px;">
+          <div>
+            <h2>Submitted Assignments &amp; AI Review</h2>
+            <p class="text-secondary" style="font-size: 13px;">Inspect student file submissions, review AI integrity scores, download papers, and award grades.</p>
+          </div>
+          <button class="btn btn-primary" onclick="app.showCreateAssignmentModal()">
+            <i data-lucide="plus-circle"></i>
+            <span>Create Assignment</span>
+          </button>
+        </div>
+        <div id="teacher-grading-container" style="display: flex; flex-direction: column; gap: 20px;"></div>
+      </section>
+
+      <!-- VIEW: MANAGE SECTION CRS -->
+      <section id="view-manage-crs" class="page-view" style="display: none;">
+        <div style="margin-bottom: 20px;">
+          <h2>Section Class Representative (CR) Governance</h2>
+          <p class="text-secondary" style="font-size: 13px;">Faculty, HOD, and administrators can appoint or revoke CR privileges.</p>
+        </div>
+        <div class="card">
+          <div class="card-header">
+            <h3>Section CS-5A Student Roster</h3>
+            <span class="badge badge-primary">Fall 2026</span>
+          </div>
+          <div class="data-table-container" style="border: none;">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Roll Number</th>
+                  <th>Student Name</th>
+                  <th>Institutional Email</th>
+                  <th>Contact</th>
+                  <th>Current CR Status</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="cr-management-table-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW: HOD COMPLAINTS INBOX (HOD ONLY) -->
+      <section id="view-hod-complaints" class="page-view" style="display: none;">
+        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px; flex-wrap: wrap; gap: 12px;">
+          <div>
+            <h2>Head of Department (HOD) Complaint Inbox</h2>
+            <p class="text-secondary" style="font-size: 13px;">Strictly confidential review inbox for complaints submitted by students. Restricted to HOD access only.</p>
+          </div>
+          <span class="badge badge-monitor">Strict HOD Privacy Enforced</span>
+        </div>
+        <div id="hod-complaints-stats" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 14px; margin-bottom: 18px;"></div>
+        <div class="card no-lift">
+          <div class="card-header">
+            <h3>Submitted Student Complaints</h3>
+            <span class="badge badge-warning">HOD Confidential Queue</span>
+          </div>
+          <div id="hod-complaints-list" style="display: flex; flex-direction: column; gap: 16px;"></div>
+        </div>
+      </section>
+
+      <!-- VIEW: PROFILE -->
+      <section id="view-profile" class="page-view" style="display: none;">
+        <div style="margin-bottom: 20px;">
+          <h2>Institutional Profile & Account Details</h2>
+          <p class="text-secondary" style="font-size: 13px;">Personal credentials and settings registered on Slate.</p>
+        </div>
+
+        <div class="card" style="max-width: 780px;">
+          <form id="profile-edit-form" onsubmit="app.handleProfileUpdate(event)">
+            <div style="display: flex; align-items: center; gap: 16px; margin-bottom: 24px;">
+              <div id="profile-avatar-large" style="width: 64px; height: 64px; border-radius: 50%; background: var(--primary); color: white; display: flex; align-items: center; justify-content: center; font-size: 24px; font-weight: 700;">
+                BA
+              </div>
+              <div>
+                <h3 id="profile-display-name" style="font-size: 18px;">Bilal Ahmed</h3>
+                <span id="profile-display-role" class="badge badge-accent">Student</span>
+              </div>
+            </div>
+
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px;">
+              <div class="form-group">
+                <label class="form-label">Identifier / Roll Number</label>
+                <input type="text" id="profile-identifier" class="form-input" readonly style="background: #F8FAFC;">
+              </div>
+              <div class="form-group">
+                <label class="form-label">Official University Email</label>
+                <input type="text" id="profile-email" class="form-input" readonly style="background: #F8FAFC;">
+              </div>
+            </div>
+
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px;">
+              <div class="form-group">
+                <label class="form-label">Phone Number</label>
+                <input type="text" id="profile-phone" class="form-input">
+              </div>
+              <div class="form-group">
+                <label class="form-label">Office / Cabin Room</label>
+                <input type="text" id="profile-office-room" class="form-input">
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label class="form-label">Office Consultation Hours</label>
+              <input type="text" id="profile-office-hours" class="form-input">
+            </div>
+
+            <div class="form-group">
+              <label class="form-label">Academic Biography / Research Interests</label>
+              <textarea id="profile-bio" class="form-textarea" rows="3"></textarea>
+            </div>
+
+            <div style="display: flex; justify-content: flex-end;">
+              <button type="submit" class="btn btn-accent">Save Changes</button>
+            </div>
+          </form>
+        </div>
+      </section>
+
+    </main>
+  </div>
+</div>
+
+<!-- ============================================================= -->
+<!-- MODALS -->
+<!-- ============================================================= -->
+
+<!-- 1. LIVE VIRTUAL CLASSROOM MODAL (SECTION 2 + FULLSCREEN) -->
+<div id="modal-classroom" class="modal-overlay" style="display: none;">
+  <div id="classroom-modal-container" class="modal-content" style="max-width: 980px; width: 95%;">
+    <div class="modal-header" style="background: #0F172A; color: white; border-bottom: 1px solid #334155;">
+      <div style="display: flex; align-items: center; gap: 10px;">
+        <span class="badge badge-error" style="font-size: 11px;">LIVE</span>
+        <h3 id="classroom-modal-title" style="color: white; font-size: 15px;">AI-402: Live Session</h3>
+        <span id="classroom-role-chip" class="badge badge-accent">Student</span>
+      </div>
+      <div style="display: flex; align-items: center; gap: 8px;">
+        <button id="btn-class-fullscreen-top" class="btn btn-secondary" style="padding: 5px 10px; border: 1px solid #334155; background: #1E293B; color: white; font-size: 12px;" title="Toggle Full-Screen View" onclick="app.toggleClassFullscreen()">
+          <i data-lucide="maximize-2" style="width: 14px; height: 14px;"></i>
+          <span id="fullscreen-top-label">Full Screen</span>
+        </button>
+        <button class="btn btn-secondary" style="padding: 5px 10px; border: none; background: #1E293B; color: white; font-size: 12px;" onclick="app.leaveClassroom()">✕ Leave</button>
+      </div>
+    </div>
+
+    <!-- Classroom Body Grid (Video Viewport + Side Chat & Roster) -->
+    <div id="classroom-body-grid" style="display: grid; grid-template-columns: 2fr 1fr; background: #0F172A; min-height: 480px;">
+      
+      <!-- Video / Whiteboard Screen -->
+      <div class="classroom-viewport" style="border-right: 1px solid #334155; border-radius: 0;">
+        <div class="classroom-screen" id="classroom-screen-display">
+          <div style="text-align: center; padding: 20px;">
+            <div style="width: 72px; height: 72px; border-radius: 50%; background: #2563EB; display: flex; align-items: center; justify-content: center; margin: 0 auto 12px;">
+              <i data-lucide="video" style="width: 36px; height: 36px; color: white;"></i>
+            </div>
+            <div id="classroom-stream-status" style="font-weight: 600; font-size: 16px;">Live Video Stream Active</div>
+            <div id="classroom-host-label" style="font-size: 12px; color: #94A3B8; margin-top: 4px;">Host: Dr. Asim Farooq (Presenting A* Heuristics)</div>
+          </div>
+        </div>
+
+        <!-- Controls Bar -->
+        <div class="classroom-controls">
+          <div style="display: flex; gap: 8px;">
+            <button id="btn-class-mic" class="control-btn" title="Toggle Microphone" onclick="app.toggleClassMic()">
+              <i data-lucide="mic" style="width: 18px; height: 18px;"></i>
+            </button>
+            <button id="btn-class-cam" class="control-btn" title="Toggle Camera" onclick="app.toggleClassCam()">
+              <i data-lucide="video" style="width: 18px; height: 18px;"></i>
+            </button>
+            <button id="btn-class-screen" class="control-btn" title="Share Screen" onclick="app.toggleClassScreen()">
+              <i data-lucide="monitor" style="width: 18px; height: 18px;"></i>
+            </button>
+            <button id="btn-class-fullscreen" class="control-btn" title="Toggle Full-Screen Mode" onclick="app.toggleClassFullscreen()">
+              <i data-lucide="maximize-2" style="width: 18px; height: 18px;"></i>
+            </button>
+          </div>
+
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <button id="btn-end-class" class="btn btn-danger" style="display: none; padding: 6px 12px; font-size: 12px;" onclick="app.executeEndClass()">
+              End Class Session
+            </button>
+            <button class="btn btn-secondary" style="padding: 6px 12px; font-size: 12px; background: #334155; color: white; border: none;" onclick="app.leaveClassroom()">
+              Leave Room
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right Pane: Participants & In-Class Chat -->
+      <div style="background: #1E293B; display: flex; flex-direction: column; color: white; min-height: 0; overflow: hidden;">
+        
+        <!-- Tabs: Participants vs Chat -->
+        <div style="display: flex; border-bottom: 1px solid #334155;">
+          <button id="tab-class-roster" style="flex: 1; padding: 10px; background: transparent; border: none; color: white; font-weight: 600; font-size: 12px; border-bottom: 2px solid var(--accent); cursor: pointer;" onclick="app.switchClassSideTab('roster')">
+            Participants (<span id="classroom-participant-count">3</span>)
+          </button>
+          <button id="tab-class-chat" style="flex: 1; padding: 10px; background: transparent; border: none; color: #94A3B8; font-weight: 600; font-size: 12px; cursor: pointer;" onclick="app.switchClassSideTab('chat')">
+            Live Chat
+          </button>
+        </div>
+
+        <!-- Participants List -->
+        <div id="classroom-participants-pane" style="flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 8px;">
+          <!-- Populated dynamically with Host, Student, Observer/Monitor badges -->
+        </div>
+
+        <!-- Chat Stream Pane -->
+        <div id="classroom-chat-pane" style="flex: 1; overflow-y: auto; padding: 12px; display: none; flex-direction: column; gap: 8px;">
+          <div id="classroom-chat-messages" style="flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 8px;"></div>
+          <div style="display: flex; gap: 6px; margin-top: 8px;">
+            <input type="text" id="classroom-chat-input" placeholder="Type message..." style="flex: 1; background: #0F172A; border: 1px solid #334155; color: white; padding: 6px 10px; border-radius: 4px; font-size: 12px;">
+            <button class="btn btn-accent" style="padding: 6px 10px;" onclick="app.sendClassroomMessage()">
+              <i data-lucide="send" style="width: 14px; height: 14px;"></i>
+            </button>
+          </div>
+        </div>
+
+      </div>
+
+    </div>
+  </div>
+</div>
+
+<!-- 2. FILE-BASED ASSIGNMENT SUBMISSION & AI SCANNER MODAL (SECTION 3) -->
+<div id="modal-submit-assignment" class="modal-overlay" style="display: none;">
+  <div class="modal-content" style="max-width: 720px;">
+    <div class="modal-header">
+      <div>
+        <h3 style="font-size: 16px;">Upload Assignment with AI Document Detection</h3>
+        <p class="text-caption">File-based extraction (PDF, DOCX, DOC, TXT) with institutional threshold verification</p>
+      </div>
+      <button class="btn btn-secondary" style="padding: 4px 8px; border: none;" onclick="app.closeModal('modal-submit-assignment')">✕</button>
+    </div>
+    
+    <div class="modal-body">
+      <div class="form-group">
+        <label class="form-label">Select Assignment to Submit</label>
+        <select id="modal-select-assignment" class="form-select" onchange="app.onAssignmentSelectChange()">
+          <!-- Populated dynamically -->
+        </select>
+      </div>
+
+      <!-- Instructor Threshold Notice -->
+      <div id="threshold-notice" style="background: #F1F5F9; border-radius: 6px; padding: 10px 14px; margin-bottom: 16px; display: flex; align-items: center; justify-content: space-between;">
+        <div>
+          <span style="font-size: 12px; font-weight: 600; color: var(--secondary);">Instructor Max Allowed AI Limit:</span>
+          <strong id="modal-threshold-display" style="color: var(--accent); font-size: 14px; margin-left: 6px;">20%</strong>
+        </div>
+        <span class="badge badge-warning">Enforced by Slate</span>
+      </div>
+
+      <!-- 1-Click Test Sample Buttons for Testing -->
+      <div style="margin-bottom: 14px; background: #F8FAFC; padding: 10px 14px; border-radius: 8px; border: 1px dashed var(--border-color);">
+        <span style="font-size: 11.5px; font-weight: 600; color: var(--text-secondary); display: block; margin-bottom: 6px;">Instant Sample Testing (Auto-scans PDF &amp; DOCX):</span>
+        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+          <button type="button" class="btn btn-secondary" style="padding: 4px 10px; font-size: 11.5px;" onclick="app.loadSampleFile('human', 'pdf')">
+            <i data-lucide="file-check" style="width: 13px; height: 13px; color: var(--success);"></i>
+            <span>Human Sample (.pdf &lt; 20%)</span>
+          </button>
+          <button type="button" class="btn btn-secondary" style="padding: 4px 10px; font-size: 11.5px;" onclick="app.loadSampleFile('ai', 'pdf')">
+            <i data-lucide="alert-triangle" style="width: 13px; height: 13px; color: var(--error);"></i>
+            <span>AI Sample (.pdf Exceeds Limit)</span>
+          </button>
+          <button type="button" class="btn btn-secondary" style="padding: 4px 10px; font-size: 11.5px;" onclick="app.loadSampleFile('human', 'docx')">
+            <i data-lucide="file-check" style="width: 13px; height: 13px; color: var(--success);"></i>
+            <span>Human Sample (.docx)</span>
+          </button>
+          <button type="button" class="btn btn-secondary" style="padding: 4px 10px; font-size: 11.5px;" onclick="app.loadSampleFile('ai', 'docx')">
+            <i data-lucide="alert-triangle" style="width: 13px; height: 13px; color: var(--error);"></i>
+            <span>AI Sample (.docx)</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Drag & Drop File Upload Zone -->
+      <div class="file-dropzone" id="file-dropzone" onclick="document.getElementById('assignment-file-input').click()">
+        <input type="file" id="assignment-file-input" style="display: none;" accept=".pdf,.docx,.doc,.txt" onchange="app.onFileSelected(this)">
+        <div style="width: 48px; height: 48px; border-radius: 50%; background: #E2E8F0; display: flex; align-items: center; justify-content: center; margin: 0 auto 10px; color: var(--primary);">
+          <i data-lucide="upload-cloud" style="width: 24px; height: 24px;"></i>
+        </div>
+        <strong id="dropzone-title" style="font-size: 14px; display: block; margin-bottom: 4px;">Click to upload or drag &amp; drop assignment file</strong>
+        <p id="dropzone-subtitle" class="text-caption" style="margin: 0;">Supported document formats: PDF, DOCX, DOC, TXT (Max 20MB) • Auto-triggers AI scan on upload</p>
+      </div>
+
+      <!-- Selected File Details Banner -->
+      <div id="selected-file-banner" style="display: none; align-items: center; justify-content: space-between; background: #FFFFFF; border: 1px solid var(--border-color); border-radius: 6px; padding: 10px 14px; margin-top: 12px;">
+        <div style="display: flex; align-items: center; gap: 10px;">
+          <i data-lucide="file-text" style="width: 20px; height: 20px; color: var(--accent);"></i>
+          <div>
+            <div id="selected-file-name" style="font-weight: 600; font-size: 13px;">report.pdf</div>
+            <div id="selected-file-size" style="font-size: 11px; color: var(--text-secondary);">145 KB</div>
+          </div>
+        </div>
+        <button type="button" class="btn btn-secondary" style="padding: 4px 8px; font-size: 11px;" onclick="app.clearSelectedFile()">Remove</button>
+      </div>
+
+      <!-- Trigger AI Scan Button -->
+      <div style="margin: 16px 0;">
+        <button type="button" id="btn-run-ai-scan" class="btn btn-primary" style="width: 100%;" disabled onclick="app.executeFileAIScan()">
+          <i data-lucide="cpu"></i>
+          <span>Scan Document with AI Engine</span>
+        </button>
+      </div>
+
+      <!-- Inline AI Scan Error Banner -->
+      <div id="ai-scan-error" style="display: none; background: var(--error-bg); color: var(--error); border: 1px solid #FCA5A5; border-radius: 8px; padding: 12px 14px; font-size: 12.5px; margin-bottom: 12px;"></div>
+
+      <!-- AI SCAN RESULTS CONTAINER -->
+      <div id="ai-scan-results" style="display: none; border: 1px solid var(--border-color); border-radius: 8px; padding: 16px; background: #FAFCFE;">
+        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px;">
+          <div>
+            <h4 style="font-size: 14px; font-weight: 600; margin: 0;">AI Content Analysis Report</h4>
+            <span id="ai-filename-label" class="text-caption">Document: report.docx</span>
+          </div>
+          <span id="ai-status-badge" class="badge badge-success">PASSED</span>
+        </div>
+
+        <div style="display: flex; align-items: baseline; justify-content: space-between; margin-top: 6px;">
+          <div style="font-size: 13px; color: var(--text-secondary);">
+            Estimated AI Likelihood: <strong id="ai-score-percentage" style="font-size: 18px; color: var(--text-main);">12.5%</strong>
+          </div>
+          <div style="font-size: 12px; color: var(--text-secondary);">
+            Human-Written Estimate: <strong id="ai-human-percentage" style="color: var(--success); font-size: 14px;">87.5%</strong>
+          </div>
+        </div>
+
+        <!-- Visual meter -->
+        <div class="ai-meter-track">
+          <div id="ai-meter-bar" class="ai-meter-fill safe" style="width: 12.5%;"></div>
+        </div>
+
+        <!-- Overall Classification Badge -->
+        <div style="display: flex; align-items: center; justify-content: space-between; margin: 8px 0;">
+          <span style="font-size: 12px; font-weight: 600; color: var(--secondary);">Classification:</span>
+          <span id="ai-classification-badge" class="badge badge-success">Low AI indicators</span>
+        </div>
+
+        <!-- Metric details -->
+        <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 10px 0;">
+          <div style="background: white; border: 1px solid var(--border-color); padding: 8px; border-radius: 6px; text-align: center;">
+            <div style="font-size: 11px; color: var(--text-secondary);">Burstiness</div>
+            <strong id="metric-burstiness" style="font-size: 13px;">78</strong>
+          </div>
+          <div style="background: white; border: 1px solid var(--border-color); padding: 8px; border-radius: 6px; text-align: center;">
+            <div style="font-size: 11px; color: var(--text-secondary);">Perplexity</div>
+            <strong id="metric-perplexity" style="font-size: 13px;">85</strong>
+          </div>
+          <div style="background: white; border: 1px solid var(--border-color); padding: 8px; border-radius: 6px; text-align: center;">
+            <div style="font-size: 11px; color: var(--text-secondary);">Words Analyzed</div>
+            <strong id="metric-words" style="font-size: 13px;">142</strong>
+          </div>
+        </div>
+
+        <!-- Summary text banner -->
+        <div id="ai-scan-summary" style="font-size: 12.5px; padding: 10px; border-radius: 6px; margin-top: 8px; background: var(--success-bg); color: var(--success);"></div>
+
+        <!-- Flagged sentences preview if any -->
+        <div id="ai-flagged-container" style="display: none; margin-top: 12px;">
+          <div style="font-size: 12px; font-weight: 600; color: var(--error); margin-bottom: 6px;">Flagged Synthetic Passages:</div>
+          <div id="ai-flagged-list" style="font-size: 11.5px; color: var(--secondary); display: flex; flex-direction: column; gap: 4px;"></div>
+        </div>
+
+        <!-- Official Disclaimer Banner (Section 3 Requirement) -->
+        <div style="font-size: 11px; color: #64748B; background: #F1F5F9; padding: 8px 10px; border-radius: 4px; margin-top: 12px; font-style: italic;">
+          * Note: AI detection scores are probabilistic estimates and should not be treated as definitive proof of academic misconduct. Both false positives and false negatives are possible.
+        </div>
+      </div>
+
+    </div>
+
+    <div class="modal-footer">
+      <button class="btn btn-secondary" onclick="app.closeModal('modal-submit-assignment')">Cancel</button>
+      <button id="btn-final-submit" class="btn btn-accent" disabled onclick="app.executeFinalFileSubmission()">
+        <i data-lucide="send"></i>
+        <span>Submit Document to Professor</span>
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- 3. HOD OVERRIDE MODAL (SECTION 5.4) -->
+<div id="modal-hod-override" class="modal-overlay" style="display: none;">
+  <div class="modal-content">
+    <div class="modal-header">
+      <h3 style="font-size: 16px;">Grant HOD Examination Eligibility Override</h3>
+      <button class="btn btn-secondary" style="padding: 4px 8px; border: none;" onclick="app.closeModal('modal-hod-override')">✕</button>
+    </div>
+    <div class="modal-body">
+      <div id="override-student-preview" style="background: #F8FAFC; padding: 12px; border-radius: 6px; margin-bottom: 16px;"></div>
+      <form id="hod-override-form" onsubmit="app.handleExecuteHODOverride(event)">
+        <div class="form-group">
+          <label class="form-label">Applicable Examination Slip</label>
+          <select id="override-exam-type" class="form-select">
+            <option value="midterm">Midterm Examination</option>
+            <option value="final">Final-Term Examination</option>
+            <option value="both">Both Midterm & Final Examinations</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Subject Scope (Optional)</label>
+          <select id="override-course-select" class="form-select">
+            <option value="">All Enrolled Subjects</option>
+          </select>
+        </div>
+        <div style="margin-bottom: 14px;">
+          <label class="form-label">Restrictions to Waive / Override</label>
+          <div style="display: flex; flex-direction: column; gap: 6px; margin-top: 4px;">
+            <label style="display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer;">
+              <input type="checkbox" id="override-check-att" checked>
+              <span>Waive Attendance Deficiency (Authorize &lt; 75%)</span>
+            </label>
+            <label style="display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer;">
+              <input type="checkbox" id="override-check-fee">
+              <span>Waive Final-Term Fee Restriction (Grant Financial Concession)</span>
+            </label>
+          </div>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Mandatory Official Reason / Audit Trail Justification</label>
+          <textarea id="override-reason" class="form-textarea" rows="3" placeholder="e.g. Medical leave approved by department chairman; Dean special financial concession..." required></textarea>
+        </div>
+        <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px;">
+          <button type="button" class="btn btn-secondary" onclick="app.closeModal('modal-hod-override')">Cancel</button>
+          <button type="submit" class="btn btn-primary">Grant & Log Official Override</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- 4. SCHEDULE / CREATE ONLINE CLASS MODAL (TEACHER) -->
+<div id="modal-create-class" class="modal-overlay" style="display: none;">
+  <div class="modal-content">
+    <div class="modal-header">
+      <h3 style="font-size: 16px;">Host or Schedule Online Class Session</h3>
+      <button class="btn btn-secondary" style="padding: 4px 8px; border: none;" onclick="app.closeModal('modal-create-class')">✕</button>
+    </div>
+    <div class="modal-body">
+      <form id="create-class-form" onsubmit="app.handleCreateClass(event)">
+        <div class="form-group">
+          <label class="form-label">Associated Course</label>
+          <select id="new-class-course" class="form-select" required></select>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Class Session Title</label>
+          <input type="text" id="new-class-title" class="form-input" placeholder="e.g. AI-402: Adversarial Search & Minimax" required>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Session Agenda / Description</label>
+          <textarea id="new-class-desc" class="form-textarea" rows="2" placeholder="Topics to cover..."></textarea>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Schedule Time</label>
+          <input type="datetime-local" id="new-class-time" class="form-input" required>
+        </div>
+        <div style="margin-bottom: 16px;">
+          <label style="display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer;">
+            <input type="checkbox" id="new-class-start-now" checked>
+            <span>Start Class Immediately (Set status to LIVE)</span>
+          </label>
+        </div>
+        <div style="display: flex; justify-content: flex-end; gap: 10px;">
+          <button type="button" class="btn btn-secondary" onclick="app.closeModal('modal-create-class')">Cancel</button>
+          <button type="submit" class="btn btn-primary">Launch Virtual Class</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- 5. AUTHENTICATION & LOGIN / SIGN-UP MODAL (SECTION 1) -->
+<div id="modal-auth" class="modal-overlay" style="display: none;">
+  <div class="modal-content" style="max-width: 440px;">
+    <div class="modal-header">
+      <div>
+        <h3 id="auth-modal-title" style="font-size: 16px;">Sign In to Slate</h3>
+        <p class="text-caption">Academic Workspace</p>
+      </div>
+      <button class="btn btn-secondary" style="padding: 4px 8px; border: none;" onclick="app.closeModal('modal-auth')">✕</button>
+    </div>
+    <div class="modal-body">
+      
+      <!-- Login Form -->
+      <form id="auth-login-form" onsubmit="app.handleAuthLogin(event)">
+        <div class="form-group">
+          <label class="form-label">Roll Number / Official Email</label>
+          <input type="text" id="login-identifier" class="form-input" placeholder="e.g. FA22-BCS-042 or prof.asim@slate.edu.pk" required>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Password</label>
+          <input type="password" id="login-password" class="form-input" placeholder="••••••••" required>
+        </div>
+        <button type="submit" class="btn btn-primary" style="width: 100%; margin-top: 10px;">Sign In</button>
+        <div style="text-align: center; margin-top: 14px; font-size: 12.5px;">
+          Don't have an account? <a href="#" onclick="app.toggleAuthMode('signup'); return false;" style="color: var(--accent); font-weight: 600;">Sign Up</a>
+        </div>
+      </form>
+
+      <!-- Sign Up Form -->
+      <form id="auth-signup-form" style="display: none;" onsubmit="app.handleAuthSignup(event)">
+        <div class="form-group">
+          <label class="form-label">Full Name</label>
+          <input type="text" id="signup-name" class="form-input" placeholder="e.g. Hamza Tariq" required>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Roll Number / Employee ID</label>
+          <input type="text" id="signup-identifier" class="form-input" placeholder="e.g. FA23-BCS-055" required>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Official University Email</label>
+          <input type="email" id="signup-email" class="form-input" placeholder="user@student.slate.edu.pk" required>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Password</label>
+          <input type="password" id="signup-password" class="form-input" placeholder="••••••••" required>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Role</label>
+          <select id="signup-role" class="form-select">
+            <option value="student">Student</option>
+            <option value="teacher">Faculty Member</option>
+          </select>
+        </div>
+        <button type="submit" class="btn btn-accent" style="width: 100%; margin-top: 10px;">Create Account</button>
+        <div style="text-align: center; margin-top: 14px; font-size: 12.5px;">
+          Already have an account? <a href="#" onclick="app.toggleAuthMode('login'); return false;" style="color: var(--accent); font-weight: 600;">Sign In</a>
+        </div>
+      </form>
+
+    </div>
+  </div>
+</div>
+
+<!-- PRESERVED MODALS: CREATE ASSIGNMENT, GRADE SUBMISSION, COMPLAINT, HOD RESOLVE, ANNOUNCEMENT, ADD MODULE -->
+<!-- CREATE ASSIGNMENT MODAL -->
+<div id="modal-create-assignment" class="modal-overlay" style="display: none;">
+  <div class="modal-content">
+    <div class="modal-header">
+      <h3 style="font-size: 16px;">Create New Assignment</h3>
+      <button class="btn btn-secondary" style="padding: 4px 8px; border: none;" onclick="app.closeModal('modal-create-assignment')">✕</button>
+    </div>
+    <div class="modal-body">
+      <form id="create-assignment-form" onsubmit="app.handleCreateAssignment(event)">
+        <div class="form-group">
+          <label class="form-label">Course</label>
+          <select id="new-assignment-course" class="form-select" required></select>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Assignment Title</label>
+          <input type="text" id="new-assignment-title" class="form-input" placeholder="e.g. Assignment 03: Minimax Algorithm" required>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Instructions & Rubrics</label>
+          <textarea id="new-assignment-desc" class="form-textarea" rows="3" required></textarea>
+        </div>
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 14px;">
+          <div class="form-group">
+            <label class="form-label">Total Marks</label>
+            <input type="number" id="new-assignment-marks" class="form-input" value="100" required>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Max Allowed AI Threshold (%)</label>
+            <input type="number" id="new-assignment-threshold" class="form-input" value="20" min="5" max="80" required>
+          </div>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Submission Due Date & Time</label>
+          <input type="datetime-local" id="new-assignment-due" class="form-input" required>
+        </div>
+        <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px;">
+          <button type="button" class="btn btn-secondary" onclick="app.closeModal('modal-create-assignment')">Cancel</button>
+          <button type="submit" class="btn btn-primary">Create Assignment</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- GRADE SUBMISSION MODAL -->
+<div id="modal-grade-submission" class="modal-overlay" style="display: none;">
+  <div class="modal-content">
+    <div class="modal-header">
+      <h3 style="font-size: 16px;">Grade Submission & Provide Feedback</h3>
+      <button class="btn btn-secondary" style="padding: 4px 8px; border: none;" onclick="app.closeModal('modal-grade-submission')">✕</button>
+    </div>
+    <div class="modal-body">
+      <div id="grade-modal-student-info" style="margin-bottom: 16px; background: #F8FAFC; padding: 12px; border-radius: 6px;"></div>
+      <div class="form-group">
+        <label class="form-label">Marks Awarded</label>
+        <input type="number" step="0.5" id="grade-marks-input" class="form-input" required>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Constructive Feedback for Student</label>
+        <textarea id="grade-feedback-input" class="form-textarea" rows="4" placeholder="Feedback..." required></textarea>
+      </div>
+      <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px;">
+        <button type="button" class="btn btn-secondary" onclick="app.closeModal('modal-grade-submission')">Cancel</button>
+        <button type="button" class="btn btn-accent" onclick="app.executeGrading()">Save Grade</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- SUBMIT COMPLAINT MODAL -->
+<div id="modal-complaint" class="modal-overlay" style="display: none;">
+  <div class="modal-content">
+    <div class="modal-header">
+      <div>
+        <h3 style="font-size: 16px;">Lodge Grievance Directly to HOD</h3>
+        <p class="text-caption">Transmitted directly to Dr. M. Haris (Head of Department)</p>
+      </div>
+      <button class="btn btn-secondary" style="padding: 4px 8px; border: none;" onclick="app.closeModal('modal-complaint')">✕</button>
+    </div>
+    <div class="modal-body">
+      <form id="complaint-form" onsubmit="app.handleComplaintSubmit(event)">
+        <div class="form-group">
+          <label class="form-label">Complaint Category</label>
+          <select id="complaint-category" class="form-select" required>
+            <option value="Academic">Academic / Syllabus Pacing</option>
+            <option value="Grading Issue">Grading Issue / Unfair Evaluation</option>
+            <option value="Lab & Facility">Lab & Facility / Equipment Malfunction</option>
+            <option value="Faculty Conduct">Faculty Conduct / Scheduling Clash</option>
+            <option value="Other">Other Administrative Grievance</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Subject</label>
+          <input type="text" id="complaint-subject" class="form-input" placeholder="Subject" required>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Detailed Description</label>
+          <textarea id="complaint-description" class="form-textarea" rows="4" required></textarea>
+        </div>
+        <div style="margin-bottom: 16px; display: flex; align-items: center; gap: 8px;">
+          <input type="checkbox" id="complaint-confidential" style="cursor: pointer;">
+          <label for="complaint-confidential" style="font-size: 12.5px; cursor: pointer; color: var(--secondary);">Submit confidentially</label>
+        </div>
+        <div style="display: flex; justify-content: flex-end; gap: 10px;">
+          <button type="button" class="btn btn-secondary" onclick="app.closeModal('modal-complaint')">Cancel</button>
+          <button type="submit" class="btn btn-primary">Transmit to HOD</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- HOD COMPLAINT RESOLUTION MODAL -->
+<div id="modal-hod-resolve" class="modal-overlay" style="display: none;">
+  <div class="modal-content">
+    <div class="modal-header">
+      <h3 style="font-size: 16px;">HOD Grievance Resolution Desk</h3>
+      <button class="btn btn-secondary" style="padding: 4px 8px; border: none;" onclick="app.closeModal('modal-hod-resolve')">✕</button>
+    </div>
+    <div class="modal-body">
+      <div id="hod-resolve-details" style="margin-bottom: 16px; background: #F8FAFC; padding: 12px; border-radius: 6px; font-size: 13px;"></div>
+      <div class="form-group">
+        <label class="form-label">Update Grievance Status</label>
+        <select id="hod-status-select" class="form-select">
+          <option value="Under Investigation">Under Investigation</option>
+          <option value="Resolved">Resolved</option>
+          <option value="Dismissed">Dismissed</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label class="form-label">HOD Official Remarks</label>
+        <textarea id="hod-remarks-input" class="form-textarea" rows="4" required></textarea>
+      </div>
+      <div style="display: flex; justify-content: flex-end; gap: 10px;">
+        <button type="button" class="btn btn-secondary" onclick="app.closeModal('modal-hod-resolve')">Cancel</button>
+        <button type="button" class="btn btn-accent" onclick="app.executeHODResolve()">Save Resolution</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ANNOUNCEMENT MODAL -->
+<div id="modal-announcement" class="modal-overlay" style="display: none;">
+  <div class="modal-content">
+    <div class="modal-header">
+      <h3 style="font-size: 16px;">Post Official Announcement</h3>
+      <button class="btn btn-secondary" style="padding: 4px 8px; border: none;" onclick="app.closeModal('modal-announcement')">✕</button>
+    </div>
+    <div class="modal-body">
+      <form id="announcement-form" onsubmit="app.handleAnnouncementSubmit(event)">
+        <div class="form-group">
+          <label class="form-label">Target Scope / Course</label>
+          <select id="announcement-course" class="form-select"></select>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Title</label>
+          <input type="text" id="announcement-title" class="form-input" required>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Content</label>
+          <textarea id="announcement-content" class="form-textarea" rows="4" required></textarea>
+        </div>
+        <div style="display: flex; justify-content: flex-end; gap: 10px;">
+          <button type="button" class="btn btn-secondary" onclick="app.closeModal('modal-announcement')">Cancel</button>
+          <button type="submit" class="btn btn-primary">Publish</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- ADD MODULE MODAL -->
+<div id="modal-add-module" class="modal-overlay" style="display: none;">
+  <div class="modal-content">
+    <div class="modal-header">
+      <h3 style="font-size: 16px;">Upload Weekly Course Module</h3>
+      <button class="btn btn-secondary" style="padding: 4px 8px; border: none;" onclick="app.closeModal('modal-add-module')">✕</button>
+    </div>
+    <div class="modal-body">
+      <form id="add-module-form" onsubmit="app.handleAddModule(event)">
+        <div class="form-group">
+          <label class="form-label">Course</label>
+          <select id="module-course-select" class="form-select" required></select>
+        </div>
+        <div style="display: grid; grid-template-columns: 1fr 3fr; gap: 12px;">
+          <div class="form-group">
+            <label class="form-label">Week #</label>
+            <input type="number" id="module-week-number" class="form-input" value="5" min="1" max="18" required>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Module Title</label>
+            <input type="text" id="module-title" class="form-input" placeholder="e.g. Module 05: Machine Learning" required>
+          </div>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Description</label>
+          <textarea id="module-desc" class="form-textarea" rows="2"></textarea>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Resource Title</label>
+          <input type="text" id="module-resource-title" class="form-input" placeholder="Lecture 05 Slides (PDF)" required>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Attachment File Name</label>
+          <input type="text" id="module-resource-file" class="form-input" value="Lec05_Slides.pdf" required>
+        </div>
+        <div style="display: flex; justify-content: flex-end; gap: 10px;">
+          <button type="button" class="btn btn-secondary" onclick="app.closeModal('modal-add-module')">Cancel</button>
+          <button type="submit" class="btn btn-primary">Upload Module</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- INSPECT SUBMISSION PREVIEW MODAL (TEACHER) -->
+<div id="modal-inspect-submission" class="modal-overlay" style="display: none;">
+  <div class="modal-content" style="max-width: 720px;">
+    <div class="modal-header">
+      <div>
+        <h3 style="font-size: 16px;">Inspect Student Submission</h3>
+        <p id="inspect-sub-meta" class="text-caption">Student Submission Details</p>
+      </div>
+      <button class="btn btn-secondary" style="padding: 4px 8px; border: none;" onclick="app.closeModal('modal-inspect-submission')">✕</button>
+    </div>
+    <div class="modal-body">
+      <div id="inspect-sub-badges" style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px;"></div>
+      <div style="font-size: 12px; font-weight: 600; color: var(--secondary); margin-bottom: 6px;">Extracted Document Content Preview:</div>
+      <pre id="inspect-sub-content" style="background: #F8FAFC; border: 1px solid var(--border-color); border-radius: 8px; padding: 14px; font-family: inherit; font-size: 12.5px; line-height: 1.55; white-space: pre-wrap; max-height: 300px; overflow-y: auto;"></pre>
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="btn btn-secondary" onclick="app.closeModal('modal-inspect-submission')">Close</button>
+      <a id="inspect-sub-download-link" class="btn btn-primary" href="#" target="_blank">
+        <i data-lucide="download"></i>
+        <span>Download File</span>
+      </a>
+      <button id="inspect-sub-grade-btn" type="button" class="btn btn-accent">
+        <i data-lucide="check-square"></i>
+        <span>Grade Submission</span>
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- TOAST CONTAINER -->
+<div id="toast-container"></div>
+
+<!-- Slate Core Application Logic -->
+<script src="/static/js/app.js?v=4"></script>
+
+</body>
+</html>
