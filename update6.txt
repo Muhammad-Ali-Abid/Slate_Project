@@ -1,0 +1,2 @@
+the documents in the modules are not downloadable right now, correct it and also the teacher does has the authorization to upload attendance right now, fix it in such a way that a teacher can upload an attendance which is not yet uploaded then he can access it and only hod can access the attendance updating section
+and also add the functionality to download the folders in the form they were uploaded because teacher downloading the pdf file in txt document right now so fix it

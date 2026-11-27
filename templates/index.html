@@ -477,10 +477,14 @@
             <h2>Examination Admit Card (Roll Number Slip)</h2>
             <p class="text-secondary" style="font-size: 13px;">Subject-filtered admit card generation for Midterm and Final-Term examinations (minimum 75% subject attendance required).</p>
           </div>
-          <div style="display: flex; gap: 10px;">
+          <div style="display: flex; gap: 10px; flex-wrap: wrap;">
             <button id="btn-download-admit-pdf" class="btn btn-accent" onclick="app.downloadAdmitCardPDF()">
               <i data-lucide="file-down"></i>
               <span>Download Admit Card PDF</span>
+            </button>
+            <button class="btn btn-secondary" onclick="app.openPrintWindow('admit-card-doc-container', 'Slate Admit Card')">
+              <i data-lucide="external-link"></i>
+              <span>Open in New Window</span>
             </button>
             <button class="btn btn-primary" onclick="window.print()">
               <i data-lucide="printer"></i>
@@ -742,51 +746,129 @@
           <span class="badge badge-primary">Minimum Exam Threshold: 75% Per Subject</span>
         </div>
 
-        <div id="attendance-summary-banner" style="margin-bottom: 20px;"></div>
-        <div id="attendance-subjects-container"></div>
+        <div id="att-mode-tabs" style="display: none; gap: 8px; margin-bottom: 18px; flex-wrap: wrap;">
+          <button type="button" id="btn-att-tab-mark" class="btn btn-primary" onclick="app.switchAttendanceTab('mark')">
+            <i data-lucide="check-square"></i>
+            <span>Mark Student Attendance</span>
+          </button>
+          <button type="button" id="btn-att-tab-ledger" class="btn btn-secondary" onclick="app.switchAttendanceTab('ledger')">
+            <i data-lucide="clipboard-list"></i>
+            <span>Uploaded Attendance Ledger</span>
+          </button>
+        </div>
+
+        <div id="attendance-mark-section" style="display: none; margin-bottom: 20px;">
+          <div class="card no-lift" style="padding: 20px;">
+            <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-bottom: 14px;">
+              <div>
+                <h3 style="font-size: 15.5px; margin-bottom: 2px;">Mark &amp; Upload Class Attendance</h3>
+                <p class="text-caption">Teachers and HOD can mark attendance for a class session. Once uploaded, only HOD can edit existing records.</p>
+              </div>
+              <button type="button" class="btn btn-secondary" style="font-size: 12px; padding: 6px 12px;" onclick="app.markAllAttendanceStatus('Present')">
+                <i data-lucide="check-circle-2"></i>
+                <span>Mark All Present</span>
+              </button>
+            </div>
+            <div style="display: grid; grid-template-columns: 1.4fr 150px 1.4fr 140px; gap: 12px; margin-bottom: 16px;">
+              <div>
+                <label class="form-label" style="font-size: 12px;">Course</label>
+                <select id="att-mark-course" class="form-select" onchange="app.loadAttendanceMarkRoster()"></select>
+              </div>
+              <div>
+                <label class="form-label" style="font-size: 12px;">Session Date</label>
+                <input type="date" id="att-mark-date" class="form-input" required>
+              </div>
+              <div>
+                <label class="form-label" style="font-size: 12px;">Lecture Topic</label>
+                <input type="text" id="att-mark-topic" class="form-input" placeholder="e.g. Lecture #25: Neural Networks">
+              </div>
+              <div>
+                <label class="form-label" style="font-size: 12px;">Mode</label>
+                <select id="att-mark-mode" class="form-select">
+                  <option value="In-Person">In-Person</option>
+                  <option value="Online Virtual">Online Virtual</option>
+                </select>
+              </div>
+            </div>
+            <div id="att-mark-roster-container"></div>
+            <div style="display: flex; justify-content: flex-end; margin-top: 14px;">
+              <button type="button" class="btn btn-accent" onclick="app.submitMarkedAttendance()">
+                <i data-lucide="upload-cloud"></i>
+                <span>Upload Class Attendance</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div id="attendance-ledger-section">
+          <div id="attendance-summary-banner" style="margin-bottom: 20px;"></div>
+          <div id="attendance-subjects-container"></div>
+        </div>
       </section>
 
       <!-- VIEW: TIMETABLE -->
       <section id="view-timetable" class="page-view" style="display: none;">
-        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px;">
+        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px; flex-wrap: wrap; gap: 10px;">
           <div>
-            <h2>Weekly Class Schedule & Venues</h2>
-            <p class="text-secondary" style="font-size: 13px;">Section CS-5A • Computer Science & Information Technology</p>
+            <h2>Weekly Class Schedule &amp; Venues</h2>
+            <p class="text-secondary" style="font-size: 13px;">Section CS-5A • Click any class slot for venue details, modules, or live links</p>
           </div>
-          <button class="btn btn-secondary no-print" onclick="window.print()">
-            <i data-lucide="printer"></i>
-            <span>Print Schedule</span>
-          </button>
+          <div style="display: flex; gap: 8px;" class="no-print">
+            <button class="btn btn-secondary" onclick="app.openPrintWindow('timetable-schedule-container', 'Slate Weekly Class Timetable')">
+              <i data-lucide="external-link"></i>
+              <span>Open Schedule Window</span>
+            </button>
+            <button class="btn btn-primary" onclick="window.print()">
+              <i data-lucide="printer"></i>
+              <span>Print Schedule</span>
+            </button>
+          </div>
         </div>
         <div id="timetable-schedule-container" style="display: flex; flex-direction: column; gap: 16px;"></div>
       </section>
 
       <!-- VIEW: ACADEMIC TRANSCRIPT -->
       <section id="view-transcript" class="page-view" style="display: none;">
-        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px;" class="no-print">
+        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px; flex-wrap: wrap; gap: 10px;" class="no-print">
           <div>
             <h2>Official Academic Transcript</h2>
             <p class="text-secondary" style="font-size: 13px;">Verified grade sheet issued by Slate Registrar.</p>
           </div>
-          <button class="btn btn-primary" onclick="window.print()">
-            <i data-lucide="printer"></i>
-            <span>Download / Print Transcript</span>
-          </button>
+          <div style="display: flex; gap: 8px;">
+            <button class="btn btn-secondary" onclick="app.openPrintWindow('transcript-container', 'Slate Official Academic Transcript')">
+              <i data-lucide="external-link"></i>
+              <span>Open in New Window</span>
+            </button>
+            <button class="btn btn-primary" onclick="window.print()">
+              <i data-lucide="printer"></i>
+              <span>Download / Print Transcript</span>
+            </button>
+          </div>
         </div>
         <div id="transcript-container" class="official-doc"></div>
       </section>
 
       <!-- VIEW: FEE LEDGER & VOUCHER -->
       <section id="view-fees" class="page-view" style="display: none;">
-        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px;" class="no-print">
+        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px; flex-wrap: wrap; gap: 10px;" class="no-print">
           <div>
-            <h2>Fee Ledger & Bank Challan Voucher</h2>
-            <p class="text-secondary" style="font-size: 13px;">View dues, status, and download the university triplicate bank voucher.</p>
+            <h2>Fee Ledger &amp; Bank Challan Voucher</h2>
+            <p class="text-secondary" style="font-size: 13px;">View dues, status, and download or open the university triplicate bank voucher.</p>
           </div>
-          <button class="btn btn-primary" onclick="window.print()">
-            <i data-lucide="printer"></i>
-            <span>Print Fee Challan (Triplicate)</span>
-          </button>
+          <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+            <button id="btn-pay-fee-demo" class="btn btn-accent" style="display: none;" onclick="app.simulateFeePayment()">
+              <i data-lucide="credit-card"></i>
+              <span>Pay Online (Demo)</span>
+            </button>
+            <button class="btn btn-secondary" onclick="app.openPrintWindow('fee-voucher-triplicate-container', 'Slate Fee Challan Voucher')">
+              <i data-lucide="external-link"></i>
+              <span>Open Voucher Window</span>
+            </button>
+            <button class="btn btn-primary" onclick="window.print()">
+              <i data-lucide="printer"></i>
+              <span>Print Fee Challan (Triplicate)</span>
+            </button>
+          </div>
         </div>
 
         <div class="card no-print" style="margin-bottom: 24px;">
@@ -829,10 +911,16 @@
 
       <!-- VIEW: FACULTY DIRECTORY -->
       <section id="view-faculty" class="page-view" style="display: none;">
-        <div style="margin-bottom: 20px;">
-          <h2>Department Faculty Directory & Consultation Hours</h2>
-          <p class="text-secondary" style="font-size: 13px;">Contact details, cabin numbers, consultation timings, and academic biographies.</p>
+        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 18px; flex-wrap: wrap; gap: 12px;">
+          <div>
+            <h2>Department Faculty Directory &amp; Consultation Hours</h2>
+            <p class="text-secondary" style="font-size: 13px;">Click any faculty profile to view courses or book an office-hours consultation slot.</p>
+          </div>
+          <div style="min-width: 240px;">
+            <input type="text" id="faculty-search-input" class="form-input" placeholder="Search faculty or research..." oninput="app.filterFacultyGrid()">
+          </div>
         </div>
+        <div id="faculty-consultations-banner" style="margin-bottom: 16px;"></div>
         <div id="faculty-grid-container" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 18px;"></div>
       </section>
 
@@ -1642,6 +1730,10 @@
           <label class="form-label">Attachment File Name</label>
           <input type="text" id="module-resource-file" class="form-input" value="Lec05_Slides.pdf" required>
         </div>
+        <div class="form-group">
+          <label class="form-label">Upload Document File (Optional: PDF, DOCX, TXT, PY)</label>
+          <input type="file" id="module-resource-upload" class="form-input" accept=".pdf,.doc,.docx,.txt,.py,.sql,.md,.json">
+        </div>
         <div style="display: flex; justify-content: flex-end; gap: 10px;">
           <button type="button" class="btn btn-secondary" onclick="app.closeModal('modal-add-module')">Cancel</button>
           <button type="submit" class="btn btn-primary">Upload Module</button>
@@ -1676,6 +1768,202 @@
         <i data-lucide="check-square"></i>
         <span>Grade Submission</span>
       </button>
+    </div>
+  </div>
+</div>
+
+<!-- MODULE CONTENT VIEWER MODAL -->
+<div id="modal-module-viewer" class="modal-overlay" style="display: none;">
+  <div class="modal-content" style="max-width: 820px;">
+    <div class="modal-header">
+      <div>
+        <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 3px;">
+          <span id="mod-view-course-badge" class="badge badge-accent">AI-402</span>
+          <span id="mod-view-week-badge" class="badge badge-primary">Week 1</span>
+          <span id="mod-view-status-badge" class="badge badge-success" style="display: none;">Completed</span>
+        </div>
+        <h3 id="mod-view-title" style="font-size: 16.5px; margin: 0;">Module Title</h3>
+      </div>
+      <button class="btn btn-secondary" style="padding: 4px 8px; border: none;" onclick="app.closeModal('modal-module-viewer')">✕</button>
+    </div>
+    <div class="modal-body">
+      <p id="mod-view-desc" style="font-size: 13.5px; color: var(--secondary); margin-bottom: 16px; line-height: 1.55;"></p>
+
+      <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; flex-wrap: wrap; gap: 8px;">
+        <h4 style="font-size: 13.5px; font-weight: 600; margin: 0;">Interactive Learning Materials &amp; Resources</h4>
+        <button id="mod-view-complete-btn" type="button" class="btn btn-secondary" style="padding: 5px 12px; font-size: 12px;" onclick="app.toggleActiveModuleComplete()">
+          <i data-lucide="check-circle"></i>
+          <span>Mark Module Completed</span>
+        </button>
+      </div>
+
+      <div id="mod-view-resources-list" style="display: flex; flex-direction: column; gap: 10px;"></div>
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="btn btn-secondary" onclick="app.closeModal('modal-module-viewer')">Close</button>
+      <button type="button" class="btn btn-primary" onclick="app.openModuleInNewWindow()">
+        <i data-lucide="external-link"></i>
+        <span>Open Module Summary in New Window</span>
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- INTERACTIVE RESOURCE PREVIEW WINDOW MODAL -->
+<div id="modal-resource-preview" class="modal-overlay" style="display: none; z-index: 120;">
+  <div class="modal-content" style="max-width: 860px;">
+    <div class="modal-header" style="background: #F8FAFC;">
+      <div>
+        <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 2px;">
+          <span id="res-preview-type-badge" class="badge badge-accent">PDF SLIDES</span>
+          <span id="res-preview-file-badge" class="text-caption">file.pdf</span>
+        </div>
+        <h3 id="res-preview-title" style="font-size: 16px; margin: 0;">Resource Viewer</h3>
+      </div>
+      <button class="btn btn-secondary" style="padding: 4px 8px; border: none;" onclick="app.closeModal('modal-resource-preview')">✕</button>
+    </div>
+    <div id="res-preview-body" class="modal-body" style="min-height: 280px;"></div>
+    <div class="modal-footer">
+      <button type="button" class="btn btn-secondary" onclick="app.closeModal('modal-resource-preview')">Close</button>
+      <button id="res-preview-download-btn" type="button" class="btn btn-secondary" onclick="app.downloadActiveResource()">
+        <i data-lucide="download"></i>
+        <span>Download File</span>
+      </button>
+      <button type="button" class="btn btn-accent" onclick="app.openCurrentResourceNewWindow()">
+        <i data-lucide="external-link"></i>
+        <span>Open in New Window</span>
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- ATTENDANCE DETAILED VIEW & SESSION LOG MODAL -->
+<div id="modal-attendance-detail" class="modal-overlay" style="display: none;">
+  <div class="modal-content" style="max-width: 900px;">
+    <div class="modal-header">
+      <div>
+        <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 3px;">
+          <span id="att-detail-code" class="badge badge-primary">AI-402</span>
+          <span id="att-detail-status-badge" class="badge badge-success">Eligible</span>
+        </div>
+        <h3 id="att-detail-title" style="font-size: 16.5px; margin: 0;">Subject Attendance Detailed Log</h3>
+        <p id="att-detail-meta" class="text-caption" style="margin-top: 2px;">Student &bull; Instructor</p>
+      </div>
+      <button class="btn btn-secondary" style="padding: 4px 8px; border: none;" onclick="app.closeModal('modal-attendance-detail')">✕</button>
+    </div>
+    <div class="modal-body">
+      <!-- KPI Strip -->
+      <div id="att-detail-kpis" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin-bottom: 16px;"></div>
+
+      <!-- Interactive What-If Attendance Simulator -->
+      <div id="att-detail-simulator" style="background: #F8FAFC; border: 1px solid var(--border-color); border-radius: 8px; padding: 12px 14px; margin-bottom: 16px;"></div>
+
+      <!-- Faculty Session Creator (Visible to Teacher/HOD/Admin only) -->
+      <div id="att-detail-add-session-box" style="display: none; background: #EFF6FF; border: 1px solid #BFDBFE; border-radius: 8px; padding: 12px 14px; margin-bottom: 16px;">
+        <div style="font-size: 12.5px; font-weight: 600; color: var(--primary); margin-bottom: 8px;">Record New Lecture Session</div>
+        <form onsubmit="app.handleAddAttendanceSession(event)" style="display: grid; grid-template-columns: 130px 1fr 120px 120px auto; gap: 8px; align-items: center;">
+          <input type="date" id="att-new-date" class="form-input" style="padding: 6px 8px; font-size: 12px;" required>
+          <input type="text" id="att-new-topic" class="form-input" style="padding: 6px 10px; font-size: 12px;" placeholder="Lecture topic..." required>
+          <select id="att-new-mode" class="form-select" style="padding: 6px 8px; font-size: 12px;">
+            <option value="In-Person">In-Person</option>
+            <option value="Virtual">Virtual</option>
+          </select>
+          <select id="att-new-status" class="form-select" style="padding: 6px 8px; font-size: 12px;">
+            <option value="Present">Present</option>
+            <option value="Absent">Absent</option>
+            <option value="Late">Late</option>
+            <option value="Excused">Excused</option>
+          </select>
+          <button type="submit" class="btn btn-accent" style="padding: 6px 12px; font-size: 12px;">+ Add</button>
+        </form>
+      </div>
+
+      <!-- Filter Tabs -->
+      <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; flex-wrap: wrap; gap: 8px;">
+        <div id="att-log-filters" style="display: flex; gap: 6px; flex-wrap: wrap;">
+          <button type="button" class="btn btn-accent" style="padding: 4px 10px; font-size: 12px;" onclick="app.filterAttendanceLogs('All', this)">All Sessions</button>
+          <button type="button" class="btn btn-secondary" style="padding: 4px 10px; font-size: 12px;" onclick="app.filterAttendanceLogs('Present', this)">Present</button>
+          <button type="button" class="btn btn-secondary" style="padding: 4px 10px; font-size: 12px;" onclick="app.filterAttendanceLogs('Absent', this)">Absent</button>
+          <button type="button" class="btn btn-secondary" style="padding: 4px 10px; font-size: 12px;" onclick="app.filterAttendanceLogs('Late', this)">Late</button>
+        </div>
+        <span class="text-caption" id="att-log-count-label">Showing all sessions</span>
+      </div>
+
+      <!-- Session Log Table -->
+      <div id="att-detail-logs-table" class="data-table-container" style="max-height: 300px; overflow-y: auto;"></div>
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="btn btn-secondary" onclick="app.closeModal('modal-attendance-detail')">Close</button>
+      <button id="att-detail-petition-btn" type="button" class="btn btn-danger" style="display: none;" onclick="app.closeModal('modal-attendance-detail'); app.navigateTo('complaints');">
+        <i data-lucide="message-square-warning"></i>
+        <span>Petition HOD for Concession</span>
+      </button>
+      <button type="button" class="btn btn-primary" onclick="app.openAttendanceReportWindow()">
+        <i data-lucide="external-link"></i>
+        <span>Open Report in New Window</span>
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- FACULTY PROFILE & CONSULTATION BOOKING MODAL -->
+<div id="modal-faculty-detail" class="modal-overlay" style="display: none;">
+  <div class="modal-content" style="max-width: 720px;">
+    <div class="modal-header">
+      <div>
+        <h3 id="fac-modal-name" style="font-size: 16.5px; margin: 0;">Faculty Name</h3>
+        <p id="fac-modal-role" class="text-caption">Department</p>
+      </div>
+      <button class="btn btn-secondary" style="padding: 4px 8px; border: none;" onclick="app.closeModal('modal-faculty-detail')">✕</button>
+    </div>
+    <div class="modal-body">
+      <div id="fac-modal-info" style="margin-bottom: 16px;"></div>
+      <div id="fac-modal-booking-section" style="border-top: 1px solid var(--border-color); padding-top: 14px;">
+        <h4 style="font-size: 14px; margin-bottom: 10px;">Book Office-Hours Consultation Slot</h4>
+        <form id="fac-booking-form" onsubmit="app.handleBookConsultation(event)">
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
+            <div class="form-group">
+              <label class="form-label">Preferred Date</label>
+              <input type="date" id="fac-book-date" class="form-input" required>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Available Time Slot</label>
+              <select id="fac-book-time" class="form-select" required>
+                <option value="11:00 AM - 11:20 AM">11:00 AM - 11:20 AM</option>
+                <option value="02:00 PM - 02:20 PM">02:00 PM - 02:20 PM</option>
+                <option value="02:30 PM - 02:50 PM">02:30 PM - 02:50 PM</option>
+                <option value="03:15 PM - 03:35 PM">03:15 PM - 03:35 PM</option>
+              </select>
+            </div>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Discussion Topic / Query</label>
+            <input type="text" id="fac-book-topic" class="form-input" placeholder="e.g. Assignment rubric clarification or FYP mentorship..." required>
+          </div>
+          <div style="display: flex; justify-content: flex-end; gap: 8px;">
+            <button type="button" class="btn btn-secondary" onclick="app.closeModal('modal-faculty-detail')">Close</button>
+            <button type="submit" class="btn btn-accent">Confirm Consultation Slot</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- GENERAL INTERACTIVE DETAIL MODAL (Assignments, Announcements, Grades, Timetable, Courses, Complaints) -->
+<div id="modal-detail-drawer" class="modal-overlay" style="display: none;">
+  <div class="modal-content" style="max-width: 740px;">
+    <div class="modal-header">
+      <div>
+        <div id="detail-modal-badges" style="display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 4px;"></div>
+        <h3 id="detail-modal-title" style="font-size: 16.5px; margin: 0;">Details</h3>
+        <p id="detail-modal-subtitle" class="text-caption" style="margin-top: 2px;"></p>
+      </div>
+      <button class="btn btn-secondary" style="padding: 4px 8px; border: none;" onclick="app.closeModal('modal-detail-drawer')">✕</button>
+    </div>
+    <div id="detail-modal-body" class="modal-body"></div>
+    <div id="detail-modal-footer" class="modal-footer">
+      <button type="button" class="btn btn-secondary" onclick="app.closeModal('modal-detail-drawer')">Close</button>
     </div>
   </div>
 </div>

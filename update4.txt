@@ -1,0 +1,2 @@
+The functionalities like modules content view, attendance detailed view section, and many other ui components are their but they are just showung data but i want them to be interactive and also open some new window when needed.
+For now , use random sample data to test the functionality of the overall system

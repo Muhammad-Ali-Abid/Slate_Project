@@ -30,6 +30,9 @@ def init_db():
 
     # Drop existing tables to ensure clean updated schema
     cursor.executescript("""
+    DROP TABLE IF EXISTS faculty_consultations;
+    DROP TABLE IF EXISTS module_progress;
+    DROP TABLE IF EXISTS attendance_logs;
     DROP TABLE IF EXISTS class_messages;
     DROP TABLE IF EXISTS class_participants;
     DROP TABLE IF EXISTS online_classes;
@@ -338,6 +341,50 @@ def init_db():
         records_json TEXT NOT NULL,
         FOREIGN KEY (student_id) REFERENCES users(id)
     );
+
+    -- 21. Lecture-by-Lecture Subject Attendance Logs
+    CREATE TABLE attendance_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        enrollment_id INTEGER NOT NULL,
+        student_id INTEGER NOT NULL,
+        course_id INTEGER NOT NULL,
+        session_number INTEGER NOT NULL,
+        session_date TEXT NOT NULL,
+        topic TEXT NOT NULL,
+        mode TEXT DEFAULT 'In-Person', -- 'In-Person', 'Virtual'
+        status TEXT NOT NULL, -- 'Present', 'Absent', 'Late', 'Excused'
+        remarks TEXT DEFAULT '',
+        marked_by TEXT DEFAULT 'Course Instructor',
+        FOREIGN KEY (enrollment_id) REFERENCES enrollments(id),
+        FOREIGN KEY (student_id) REFERENCES users(id),
+        FOREIGN KEY (course_id) REFERENCES courses(id)
+    );
+
+    -- 22. Module Completion Progress
+    CREATE TABLE module_progress (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL,
+        module_id INTEGER NOT NULL,
+        is_completed INTEGER DEFAULT 1,
+        completed_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(user_id, module_id),
+        FOREIGN KEY (user_id) REFERENCES users(id),
+        FOREIGN KEY (module_id) REFERENCES modules(id)
+    );
+
+    -- 23. Faculty Consultation Bookings
+    CREATE TABLE faculty_consultations (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        student_id INTEGER NOT NULL,
+        faculty_id INTEGER NOT NULL,
+        slot_date TEXT NOT NULL,
+        slot_time TEXT NOT NULL,
+        topic TEXT NOT NULL,
+        status TEXT DEFAULT 'Confirmed',
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (student_id) REFERENCES users(id),
+        FOREIGN KEY (faculty_id) REFERENCES users(id)
+    );
     """)
 
     seed_data(cursor)
@@ -414,33 +461,171 @@ def seed_data(cursor):
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     """, enrollments_data)
 
-    # 4. Modules
+    # 4. Modules (Rich Interactive Content across all 5 Courses)
     modules_data = [
         (1, 1, "Module 01: Foundations of Intelligent Agents", 
          "Exploration of rational agents, PEAS environments, reflex agents, goal-based architectures, and state representations.",
          json.dumps([
-             {"title": "Lecture 01 - Intelligent Agents Architecture (Slides)", "type": "pdf", "size": "3.8 MB", "file": "AI_Lec01_Agents.pdf"},
-             {"title": "PEAS Specification & Environment Types Reference", "type": "doc", "size": "1.2 MB", "file": "PEAS_Reference_Notes.pdf"},
-             {"title": "Recorded Session: Agent Paradigms in Modern Robotics", "type": "video", "size": "45 mins", "file": "https://stream.slate.edu.pk/ai402/lec1"}
+             {
+                 "title": "Lecture 01 - Intelligent Agents Architecture (Slides)", "type": "pdf", "size": "3.8 MB", "file": "AI_Lec01_Agents.pdf",
+                 "slides": [
+                     {"heading": "1. What is an Intelligent Agent?", "bullets": ["An agent perceives its environment through sensors and acts upon it using actuators.", "Rationality maximizes expected performance measure given percept sequence.", "Autonomy means relying on learned experience rather than only prior designer knowledge."]},
+                     {"heading": "2. PEAS Task Environment Framework", "bullets": ["Performance Measure: Safety, speed, legal compliance, passenger comfort.", "Environment: Urban roads, traffic signals, pedestrians, weather.", "Actuators & Sensors: Steering, throttle, brakes; LiDAR, cameras, GPS."]},
+                     {"heading": "3. Taxonomy of Agent Programs", "bullets": ["Simple Reflex Agents: Condition-action rules on current percept only.", "Model-Based Reflex Agents: Maintain internal world state for partial observability.", "Goal-Based & Utility-Based Agents: Plan sequences and compare trade-offs."]}
+                 ]
+             },
+             {
+                 "title": "PEAS Specification & Environment Types Reference", "type": "doc", "size": "1.2 MB", "file": "PEAS_Reference_Notes.txt",
+                 "content": "PEAS REFERENCE SHEET (AI-402)\n================================\n1. Observability: Fully observable vs Partially observable (e.g., Poker, Autonomous Car).\n2. Determinism: Deterministic vs Stochastic (uncertain outcomes or exogenous events).\n3. Episodic vs Sequential: Does the current action affect future decisions?\n4. Static vs Dynamic: Does the environment change while the agent deliberates?\n5. Discrete vs Continuous: Finite percepts/actions vs continuous state variables."
+             },
+             {
+                 "title": "Recorded Session: Agent Paradigms in Modern Robotics", "type": "video", "size": "45 mins", "file": "https://stream.slate.edu.pk/ai402/lec1",
+                 "duration": "45:18",
+                 "chapters": [
+                     {"time": "00:00", "title": "Course Introduction & Rationality"},
+                     {"time": "12:40", "title": "PEAS Case Study: Autonomous Warehouse AGVs"},
+                     {"time": "28:15", "title": "Utility Functions & Learning Agents"}
+                 ]
+             },
+             {
+                 "title": "Self-Check Quiz: Agent Architectures & PEAS", "type": "quiz", "size": "3 Questions", "file": "Module01_SelfCheck.json",
+                 "questions": [
+                     {"q": "Which environment property applies when the world changes while the agent is thinking?", "options": ["Static", "Dynamic", "Episodic", "Discrete"], "answer": 1, "explain": "A dynamic environment evolves independently while the agent deliberates."},
+                     {"q": "A simple reflex agent chooses actions based solely on:", "options": ["Complete percept history", "Current percept only", "Utility maximization", "Future goal trees"], "answer": 1, "explain": "Simple reflex agents map the current percept directly to an action without internal state."}
+                 ]
+             }
          ])),
         (1, 2, "Module 02: Uninformed & Informed Heuristic Search", 
          "BFS, DFS, Uniform Cost Search, Greedy Best-First Search, A* admissibility, and consistency analysis with heuristics.",
          json.dumps([
-             {"title": "Lecture 02 - A* Search Algorithm & Proof of Optimality", "type": "pdf", "size": "4.5 MB", "file": "AI_Lec02_AStar.pdf"},
-             {"title": "Python Implementation of 8-Puzzle using Manhattan Distance", "type": "code", "size": "45 KB", "file": "astar_8puzzle_starter.py"},
-             {"title": "Interactive Search Tree Visualizer Tool", "type": "link", "size": "Web App", "file": "https://visualgo.net/search"}
+             {
+                 "title": "Lecture 02 - A* Search Algorithm & Proof of Optimality", "type": "pdf", "size": "4.5 MB", "file": "AI_Lec02_AStar.pdf",
+                 "slides": [
+                     {"heading": "1. Evaluation Function f(n) = g(n) + h(n)", "bullets": ["g(n): Exact path cost from start node to node n.", "h(n): Heuristic estimated cost from n to nearest goal.", "A* expands nodes in order of lowest f(n) using a min-heap priority queue."]},
+                     {"heading": "2. Admissibility & Consistency", "bullets": ["Admissible heuristic: 0 <= h(n) <= h*(n) (never overestimates true cost).", "Consistent (Monotone): h(n) <= c(n, a, n') + h(n').", "Theorem: If h(n) is consistent, A* graph search is guaranteed optimal."]},
+                     {"heading": "3. Dominant Heuristics for 8-Puzzle", "bullets": ["h1: Number of misplaced tiles (weaker, expands more nodes).", "h2: Sum of Manhattan distances (dominates h1, always >= h1).", "Both h1 and h2 are admissible and consistent."]}
+                 ]
+             },
+             {
+                 "title": "Python Implementation of 8-Puzzle using Manhattan Distance", "type": "code", "size": "45 KB", "file": "astar_8puzzle_starter.py",
+                 "language": "python",
+                 "code": "import heapq\n\ndef manhattan_distance(state, goal=(1,2,3,4,5,6,7,8,0)):\n    dist = 0\n    for idx, val in enumerate(state):\n        if val == 0:\n            continue\n        goal_idx = goal.index(val)\n        r1, c1 = divmod(idx, 3)\n        r2, c2 = divmod(goal_idx, 3)\n        dist += abs(r1 - r2) + abs(c1 - c2)\n    return dist\n\ndef astar_solve(start):\n    pq = [(manhattan_distance(start), 0, start, [])]\n    visited = {}\n    while pq:\n        f, g, state, path = heapq.heappop(pq)\n        if state == (1,2,3,4,5,6,7,8,0):\n            return path, g\n        if state in visited and visited[state] <= g:\n            continue\n        visited[state] = g\n    return None, -1"
+             },
+             {"title": "Interactive Search Tree Visualizer Tool", "type": "link", "size": "Web App", "file": "https://visualgo.net/en/sssp"}
          ])),
         (1, 3, "Module 03: Adversarial Search & Game Playing", 
          "Minimax formulation, alpha-beta pruning optimization, evaluation functions, and game tree depth cutoff techniques.",
          json.dumps([
-             {"title": "Lecture 03 - Minimax & Alpha-Beta Cutoffs", "type": "pdf", "size": "3.2 MB", "file": "AI_Lec03_Minimax.pdf"},
-             {"title": "Practice Problems: Alpha-Beta Tracing with Solutions", "type": "pdf", "size": "1.9 MB", "file": "AlphaBeta_Practice_Set.pdf"}
+             {
+                 "title": "Lecture 03 - Minimax & Alpha-Beta Cutoffs", "type": "pdf", "size": "3.2 MB", "file": "AI_Lec03_Minimax.pdf",
+                 "slides": [
+                     {"heading": "1. Zero-Sum Two-Player Games", "bullets": ["MAX aims to maximize utility; MIN aims to minimize MAX's outcome.", "Minimax complexity is O(b^m) time and O(bm) space."]},
+                     {"heading": "2. Alpha-Beta Pruning", "bullets": ["Alpha: best already explored option along path for MAX.", "Beta: best already explored option along path for MIN.", "Prune subtree immediately whenever alpha >= beta; optimal move ordering reduces search to O(b^(m/2))."]}
+                 ]
+             },
+             {
+                 "title": "Practice Problems: Alpha-Beta Tracing with Solutions", "type": "doc", "size": "1.9 MB", "file": "AlphaBeta_Practice_Set.txt",
+                 "content": "ALPHA-BETA PRUNING WORKED EXAMPLE\n===================================\nRoot (MAX) -> Children B(MIN), C(MIN)\nB evaluates leaves [3, 12, 8] -> B returns 3. Root updates alpha = 3.\nC evaluates first leaf [2] -> C's beta becomes 2.\nSince alpha (3) >= beta (2), remaining leaves of C [4, 6] are PRUNED!\nFinal Root Minimax Value = 3."
+             }
+         ])),
+        (2, 1, "Module 01: Asymptotic Complexity & Recurrence Relations",
+         "Big-O, Theta, Omega bounds, recursion trees, substitution method, and the three cases of the Master Theorem.",
+         json.dumps([
+             {
+                 "title": "Lecture 01 - Master Theorem & Divide-and-Conquer", "type": "pdf", "size": "2.9 MB", "file": "CS301_Lec01_MasterTheorem.pdf",
+                 "slides": [
+                     {"heading": "1. Master Theorem Form: T(n) = aT(n/b) + f(n)", "bullets": ["Case 1: f(n) = O(n^(log_b(a) - eps)) => T(n) = Theta(n^log_b(a)).", "Case 2: f(n) = Theta(n^log_b(a)) => T(n) = Theta(n^log_b(a) * log n).", "Case 3: f(n) = Omega(n^(log_b(a) + eps)) with regularity => T(n) = Theta(f(n))."]},
+                     {"heading": "2. Common Recurrences", "bullets": ["Merge Sort: T(n) = 2T(n/2) + Theta(n) => Theta(n log n).", "Binary Search: T(n) = T(n/2) + Theta(1) => Theta(log n)."]}
+                 ]
+             },
+             {
+                 "title": "Recorded Workshop: Solving Tough Recurrences", "type": "video", "size": "38 mins", "file": "https://stream.slate.edu.pk/cs301/lec1",
+                 "duration": "38:10",
+                 "chapters": [
+                     {"time": "00:00", "title": "Asymptotic Notations Recap"},
+                     {"time": "14:20", "title": "Recursion Tree Visual Proof"},
+                     {"time": "26:45", "title": "Master Theorem Edge Cases"}
+                 ]
+             }
+         ])),
+        (2, 2, "Module 02: Dynamic Programming & Memoization",
+         "Optimal substructure, overlapping subproblems, Longest Increasing Subsequence (LIS), and 0/1 Knapsack optimization.",
+         json.dumps([
+             {
+                 "title": "Longest Increasing Subsequence O(n log n) Solution", "type": "code", "size": "18 KB", "file": "lis_nlogn.py",
+                 "language": "python",
+                 "code": "import bisect\n\ndef length_of_lis(nums):\n    tails = []\n    for x in nums:\n        pos = bisect.bisect_left(tails, x)\n        if pos == len(tails):\n            tails.append(x)\n        else:\n            tails[pos] = x\n    return len(tails)\n\nprint('LIS length:', length_of_lis([10, 9, 2, 5, 3, 7, 101, 18]))"
+             },
+             {
+                 "title": "DP Table Formulation Cheatsheet", "type": "doc", "size": "900 KB", "file": "DP_Cheatsheet.txt",
+                 "content": "DYNAMIC PROGRAMMING DESIGN STEPS\n================================\n1. Define state clearly (e.g., dp[i][w] = max value using first i items with capacity w).\n2. Establish base cases (dp[0][*] = 0).\n3. Write recurrence transition carefully.\n4. Optimize space with rolling 1D array when only previous row is needed."
+             }
          ])),
         (3, 1, "Module 01: Relational Data Model & Integrity Constraints",
          "Entities, attributes, primary keys, foreign keys, referential integrity, and relational algebra operations.",
          json.dumps([
-             {"title": "Lecture 01 - Relational Algebra Fundamentals", "type": "pdf", "size": "3.1 MB", "file": "DB_Lec01_Relational.pdf"},
-             {"title": "PostgreSQL Setup & Schema Creation Guidelines", "type": "pdf", "size": "850 KB", "file": "Postgres_Setup_Guide.pdf"}
+             {
+                 "title": "Lecture 01 - Relational Algebra Fundamentals", "type": "pdf", "size": "3.1 MB", "file": "DB_Lec01_Relational.pdf",
+                 "slides": [
+                     {"heading": "1. Core Relational Algebra Operators", "bullets": ["Selection (sigma): Filters rows matching a predicate.", "Projection (pi): Selects specific columns and removes duplicates.", "Natural Join (bowtie): Combines tuples on common attributes."]},
+                     {"heading": "2. Referential Integrity Rules", "bullets": ["Foreign keys must match an existing primary key or be NULL.", "Cascade vs Restrict delete policies prevent orphan records."]}
+                 ]
+             },
+             {
+                 "title": "PostgreSQL Setup & Schema Creation Script", "type": "code", "size": "12 KB", "file": "hospital_schema.sql",
+                 "language": "sql",
+                 "code": "CREATE TABLE patients (\n  patient_id SERIAL PRIMARY KEY,\n  full_name VARCHAR(120) NOT NULL,\n  dob DATE NOT NULL\n);\n\nCREATE TABLE appointments (\n  appt_id SERIAL PRIMARY KEY,\n  patient_id INT REFERENCES patients(patient_id) ON DELETE CASCADE,\n  scheduled_at TIMESTAMP NOT NULL\n);\nCREATE INDEX idx_appt_patient ON appointments(patient_id);"
+             }
+         ])),
+        (3, 2, "Module 02: Normalization (1NF to BCNF) & Index Tuning",
+         "Functional dependencies, Armstrong's axioms, lossless-join decomposition, BCNF, and B+ Tree indexing.",
+         json.dumps([
+             {
+                 "title": "Lecture 02 - Lossless BCNF Decomposition Guide", "type": "doc", "size": "1.4 MB", "file": "BCNF_Normalization_Notes.txt",
+                 "content": "BOYCE-CODD NORMAL FORM (BCNF)\n==============================\nA relation R is in BCNF if for every non-trivial functional dependency X -> Y, X is a superkey of R.\nAlgorithm:\n- Find a violating FD X -> Y where X is not a superkey.\n- Decompose R into R1 = (X U Y) and R2 = (R - Y).\n- Repeat until all decomposed relations satisfy BCNF."
+             },
+             {
+                 "title": "Self-Check Quiz: Normal Forms & Indexing", "type": "quiz", "size": "2 Questions", "file": "DB_Module02_Quiz.json",
+                 "questions": [
+                     {"q": "Which normal form eliminates transitive dependencies of non-prime attributes?", "options": ["1NF", "2NF", "3NF", "4NF"], "answer": 2, "explain": "Third Normal Form (3NF) removes transitive dependencies on candidate keys."},
+                     {"q": "Which index structure is most commonly used for range queries in relational DBMS?", "options": ["Hash Index", "B+ Tree", "Bitmap Index", "Linked List"], "answer": 1, "explain": "B+ Trees keep sorted leaf pointers linked sequentially, making range scans fast."}
+                 ]
+             }
+         ])),
+        (4, 1, "Module 01: Agile Engineering & Architectural Patterns",
+         "Scrum sprints, clean architecture, MVC vs Microservices, SOLID principles, and automated CI/CD pipelines.",
+         json.dumps([
+             {
+                 "title": "Lecture 01 - SOLID Principles & Clean Architecture", "type": "pdf", "size": "2.6 MB", "file": "SE401_Lec01_SOLID.pdf",
+                 "slides": [
+                     {"heading": "1. SOLID Design Principles", "bullets": ["Single Responsibility: One reason to change per module.", "Open/Closed: Extend behavior without modifying core logic.", "Dependency Inversion: Depend on abstractions, not concrete implementations."]},
+                     {"heading": "2. CI/CD Quality Gates", "bullets": ["Automated unit/integration tests run on every pull request.", "Static linting and security scanning block regressions early."]}
+                 ]
+             },
+             {
+                 "title": "Recorded Session: Designing Scalable Microservices", "type": "video", "size": "42 mins", "file": "https://stream.slate.edu.pk/se401/lec1",
+                 "duration": "42:00",
+                 "chapters": [
+                     {"time": "00:00", "title": "Monolith vs Modular Services"},
+                     {"time": "18:30", "title": "API Gateways & Event Buses"},
+                     {"time": "31:00", "title": "Observability & Circuit Breakers"}
+                 ]
+             }
+         ])),
+        (5, 1, "Module 01: Technical Writing Clarity & IEEE Structuring",
+         "Audience analysis, concise engineering prose, IEEE abstract formulation, and visual data presentation.",
+         json.dumps([
+             {
+                 "title": "Lecture 01 - Structuring Technical Proposals & Abstracts", "type": "pdf", "size": "1.8 MB", "file": "HU302_Lec01_Proposals.pdf",
+                 "slides": [
+                     {"heading": "1. Four Pillars of Technical Prose", "bullets": ["Clarity: Prefer active voice and concrete verbs.", "Conciseness: Eliminate redundant filler phrases.", "Precision: Use measurable units and unambiguous terms.", "Tone: Objective, formal, and evidence-backed."]},
+                     {"heading": "2. IEEE Abstract Anatomy", "bullets": ["Context & Problem Statement (1-2 sentences).", "Methodology & Architecture (1-2 sentences).", "Quantitative Results & Impact (1-2 sentences)."]}
+                 ]
+             },
+             {
+                 "title": "Sample Annotated Technical Report Template", "type": "doc", "size": "740 KB", "file": "Technical_Report_Template.txt",
+                 "content": "TECHNICAL REPORT TEMPLATE (HU-302)\n====================================\n1. Executive Summary\n2. Problem Definition & Scope\n3. System Architecture & Methodology\n4. Empirical Evaluation & Error Analysis\n5. Conclusion & Future Recommendations"
+             }
          ]))
     ]
 
@@ -767,6 +952,122 @@ def seed_data(cursor):
     INSERT INTO transcripts (student_id, cgpa, completed_credits, degree_title, issue_date, records_json)
     VALUES (?, ?, ?, ?, ?, ?)
     """, (3, 3.25, 64, "Bachelor of Science in Computer Science (BSCS)", "2026-10-01", json.dumps(transcript_records_bilal)))
+
+    # 17. Seed Lecture-by-Lecture Attendance Logs matching enrollments
+    course_topics = {
+        1: [
+            "Intelligent Agents & PEAS Framework", "Uninformed Search (BFS & DFS)", "Uniform Cost Search & Completeness",
+            "Heuristic Functions & Greedy Search", "A* Search & Admissibility Proof", "Consistency & Graph Search",
+            "Local Search & Hill Climbing", "Simulated Annealing & Genetic Algos", "Adversarial Search: Minimax",
+            "Alpha-Beta Pruning Optimization", "Constraint Satisfaction Problems", "Backtracking & Arc Consistency",
+            "Propositional Logic & Inference", "First-Order Logic & Unification", "Bayesian Networks Basics",
+            "Markov Decision Processes", "Reinforcement Learning Intro", "Supervised Learning & Regression",
+            "Decision Trees & Entropy", "Support Vector Machines", "Neural Networks & Perceptrons",
+            "Backpropagation Walkthrough", "Natural Language Processing Intro", "Midterm Review & Case Studies"
+        ],
+        2: [
+            "Asymptotic Notations (O, Omega, Theta)", "Loop Invariants & Correctness", "Recursion Trees & Substitution",
+            "Master Theorem Cases 1-3", "Quicksort & Randomized Partition", "Lower Bounds & Counting Sort",
+            "Dynamic Programming Foundations", "Matrix Chain Multiplication", "Longest Common Subsequence",
+            "Longest Increasing Subsequence", "0/1 Knapsack & Memoization", "Greedy Activity Selection",
+            "Huffman Coding Compression", "Graph Representation & BFS/DFS", "Topological Sort & SCCs",
+            "Minimum Spanning Tree (Kruskal)", "Prim's MST Algorithm", "Dijkstra's Shortest Path",
+            "Bellman-Ford Negative Edges", "Floyd-Warshall All-Pairs", "Max-Flow Min-Cut (Ford-Fulkerson)",
+            "NP-Completeness & Reductions", "Approximation Algorithms", "Problem Solving Workshop"
+        ],
+        3: [
+            "Database Systems Architecture", "ER & Enhanced ER Modeling", "Relational Model & Keys",
+            "Relational Algebra Operations", "SQL DDL & Constraints", "Complex Joins & Subqueries",
+            "Views, Triggers & Stored Procs", "Functional Dependencies", "Armstrong's Axioms & Closure",
+            "1NF, 2NF, 3NF Normalization", "Boyce-Codd Normal Form (BCNF)", "Storage & File Organization",
+            "B+ Tree Indexing Mechanics", "Hash Indexing & Hashing", "Query Processing & Cost Model",
+            "Query Plan Optimization (EXPLAIN)", "Transactions & ACID Properties", "Serializability & Conflict Graph",
+            "Two-Phase Locking (2PL)", "Deadlock Handling & Recovery"
+        ],
+        4: [
+            "Software Process Models & SDLC", "Agile Manifesto & Scrum Sprints", "Requirements Engineering & SRS",
+            "Use Case & Domain Modeling", "UML Class & Sequence Diagrams", "SOLID Design Principles",
+            "Creational Patterns (Factory/Singleton)", "Structural Patterns (Adapter/Decorator)", "Behavioral Patterns (Observer/Strategy)",
+            "Layered & Clean Architecture", "Microservices & API Gateways", "REST API Versioning & Contracts",
+            "Unit Testing & Mocking", "Integration & End-to-End QA", "CI/CD Pipelines & Git Workflows",
+            "Docker Containers & Deployment", "Code Review & Static Analysis", "Software Metrics & Risk Mgmt",
+            "Refactoring Legacy Codebases", "Architecture Case Study"
+        ],
+        5: [
+            "Audience Analysis & Tone", "Clarity & Conciseness in Prose", "Active vs Passive Voice",
+            "Technical Definitions & Descriptions", "IEEE Paper Structure & Abstracts", "Literature Review Synthesis",
+            "Writing System Specifications", "API & Developer Documentation", "Visualizing Quantitative Data",
+            "Formal Business Proposals", "Executive Summaries & Memos", "Progress & Feasibility Reports",
+            "Email Etiquette & Stakeholder Updates", "Incident Post-Mortem Reports", "Peer Editing Workshop I",
+            "Citation Styles (IEEE & APA)", "Academic Integrity & Paraphrasing", "Designing Technical Slide Decks",
+            "Oral Presentation Delivery", "Handling Q&A Professionally", "User Manuals & SOP Writing",
+            "Grant Proposal Fundamentals", "Ethics in Technical Reporting", "Final Portfolio Review"
+        ]
+    }
+    course_instructors = {
+        1: "Dr. Asim Farooq",
+        2: "Dr. Zeeshan Tariq",
+        3: "Prof. Sarah Khan",
+        4: "Dr. Asim Farooq",
+        5: "Prof. Sarah Khan"
+    }
+
+    cursor.execute("SELECT id, student_id, course_id, classes_held, classes_attended FROM enrollments")
+    enrollment_rows = cursor.fetchall()
+    logs_to_insert = []
+    base_start = datetime(2026, 9, 7, 9, 0)
+
+    for er in enrollment_rows:
+        eid = er["id"]
+        sid = er["student_id"]
+        cid = er["course_id"]
+        held = er["classes_held"]
+        attended = er["classes_attended"]
+        absent_needed = max(0, held - attended)
+        topics = course_topics.get(cid, ["Course Lecture"])
+        instructor = course_instructors.get(cid, "Faculty")
+
+        # Spread absences deterministically so patterns look realistic
+        absent_indices = set()
+        if absent_needed > 0:
+            step = max(1, held // absent_needed)
+            idx = 2
+            while len(absent_indices) < absent_needed:
+                absent_indices.add(idx % held)
+                idx += step
+                if idx % held in absent_indices:
+                    idx += 1
+
+        for s_idx in range(held):
+            s_num = s_idx + 1
+            s_date = (base_start + timedelta(days=s_idx * 3)).strftime("%Y-%m-%d")
+            topic = topics[s_idx % len(topics)]
+            mode = "Virtual" if (s_num % 6 == 0) else "In-Person"
+            if s_idx in absent_indices:
+                status = "Absent"
+                remarks = "Unexcused absence" if cid != 5 else "Missed lecture session"
+            elif s_num % 9 == 0:
+                status = "Late"
+                remarks = "Joined 10 mins after start (counted present)"
+            else:
+                status = "Present"
+                remarks = "Attended full session"
+            logs_to_insert.append((eid, sid, cid, s_num, s_date, topic, mode, status, remarks, instructor))
+
+    cursor.executemany("""
+    INSERT INTO attendance_logs (enrollment_id, student_id, course_id, session_number, session_date, topic, mode, status, remarks, marked_by)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """, logs_to_insert)
+
+    # 18. Seed Initial Module Progress for Bilal Ahmed (ID 1)
+    cursor.execute("INSERT INTO module_progress (user_id, module_id, is_completed) VALUES (1, 1, 1)")
+    cursor.execute("INSERT INTO module_progress (user_id, module_id, is_completed) VALUES (1, 4, 1)")
+
+    # 19. Seed Sample Faculty Consultation Booking
+    cursor.execute("""
+    INSERT INTO faculty_consultations (student_id, faculty_id, slot_date, slot_time, topic, status)
+    VALUES (1, 4, ?, '02:30 PM - 02:50 PM', 'Reviewing A* tie-breaking heuristic design for Assignment 02', 'Confirmed')
+    """, ((now + timedelta(days=2)).strftime("%Y-%m-%d"),))
 
 if __name__ == "__main__":
     init_db()

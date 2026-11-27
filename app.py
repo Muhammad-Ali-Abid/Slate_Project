@@ -48,6 +48,7 @@ TEMPLATES_DIR = os.path.join(BASE_DIR, "templates")
 UPLOADS_DIR = os.path.join(BASE_DIR, "uploads")
 SUBMISSIONS_DIR = os.path.join(UPLOADS_DIR, "submissions")
 SAMPLES_DIR = os.path.join(UPLOADS_DIR, "samples")
+MODULES_DIR = os.path.join(UPLOADS_DIR, "modules")
 
 os.makedirs(STATIC_DIR, exist_ok=True)
 os.makedirs(os.path.join(STATIC_DIR, "css"), exist_ok=True)
@@ -56,6 +57,7 @@ os.makedirs(TEMPLATES_DIR, exist_ok=True)
 os.makedirs(UPLOADS_DIR, exist_ok=True)
 os.makedirs(SUBMISSIONS_DIR, exist_ok=True)
 os.makedirs(SAMPLES_DIR, exist_ok=True)
+os.makedirs(MODULES_DIR, exist_ok=True)
 
 # Generate sample files for instant UI testing
 create_sample_files(SAMPLES_DIR)
@@ -239,6 +241,32 @@ class UpdateAttendanceRequest(BaseModel):
     classes_held: Optional[int] = None
     classes_attended: Optional[int] = None
     attendance_pct: Optional[int] = None
+
+class AttendanceLogActionRequest(BaseModel):
+    log_id: Optional[int] = None
+    status: Optional[str] = None # 'Present', 'Absent', 'Late', 'Excused'
+    session_date: Optional[str] = None
+    topic: Optional[str] = None
+    mode: Optional[str] = "In-Person"
+    remarks: Optional[str] = ""
+
+class StudentAttendanceEntry(BaseModel):
+    enrollment_id: int
+    status: str = "Present"
+    remarks: Optional[str] = ""
+
+class MarkSessionAttendanceRequest(BaseModel):
+    course_id: int
+    session_date: str
+    topic: str
+    mode: Optional[str] = "In-Person"
+    records: List[StudentAttendanceEntry]
+
+class BookConsultationRequest(BaseModel):
+    faculty_id: int
+    slot_date: str
+    slot_time: str
+    topic: str
 
 # -------------------------------------------------------------
 # Base Single-Page App HTML Route
@@ -680,6 +708,13 @@ def join_online_class(class_id: int, user: dict = Depends(get_current_user)):
         conn.close()
         raise HTTPException(status_code=404, detail="Class not found")
 
+    if cl["status"] == "ended":
+        conn.close()
+        raise HTTPException(status_code=410, detail="This virtual class has ended and is no longer available.")
+    if cl["status"] != "live":
+        conn.close()
+        raise HTTPException(status_code=400, detail="This virtual class is not live yet.")
+
     role = user["role"]
     user_id = user["id"]
 
@@ -746,6 +781,10 @@ def start_scheduled_class(class_id: int, user: dict = Depends(require_role(["tea
         conn.close()
         raise HTTPException(status_code=404, detail="Class not found")
 
+    if cl["status"] == "ended":
+        conn.close()
+        raise HTTPException(status_code=400, detail="Ended virtual classes cannot be restarted.")
+
     if user["role"] != "admin" and cl["teacher_id"] != user["id"]:
         conn.close()
         raise HTTPException(status_code=403, detail="Only the assigned faculty instructor or administrator can start this class.")
@@ -795,6 +834,14 @@ def end_online_class(class_id: int, user: dict = Depends(get_current_user)):
 def get_class_participants(class_id: int, user: dict = Depends(get_current_user)):
     conn = database.get_db()
     cursor = conn.cursor()
+    cursor.execute("SELECT status FROM online_classes WHERE id = ?", (class_id,))
+    cl = cursor.fetchone()
+    if not cl:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Class not found")
+    if cl["status"] == "ended":
+        conn.close()
+        raise HTTPException(status_code=410, detail="This virtual class has ended and is no longer available.")
     cursor.execute("""
         SELECT cp.*, u.full_name, u.identifier, u.role as platform_role
         FROM class_participants cp
@@ -810,6 +857,14 @@ def get_class_participants(class_id: int, user: dict = Depends(get_current_user)
 def get_class_messages(class_id: int, user: dict = Depends(get_current_user)):
     conn = database.get_db()
     cursor = conn.cursor()
+    cursor.execute("SELECT status FROM online_classes WHERE id = ?", (class_id,))
+    cl = cursor.fetchone()
+    if not cl:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Class not found")
+    if cl["status"] == "ended":
+        conn.close()
+        raise HTTPException(status_code=410, detail="This virtual class has ended and is no longer available.")
     cursor.execute("""
         SELECT * FROM class_messages WHERE class_id = ? ORDER BY id ASC LIMIT 50
     """, (class_id,))
@@ -821,6 +876,14 @@ def get_class_messages(class_id: int, user: dict = Depends(get_current_user)):
 def send_class_message(class_id: int, req: SendClassMessageRequest, user: dict = Depends(get_current_user)):
     conn = database.get_db()
     cursor = conn.cursor()
+    cursor.execute("SELECT status FROM online_classes WHERE id = ?", (class_id,))
+    cl = cursor.fetchone()
+    if not cl:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Class not found")
+    if cl["status"] == "ended":
+        conn.close()
+        raise HTTPException(status_code=410, detail="Cannot send messages: this virtual class has ended and is no longer available.")
 
     cursor.execute("""
         INSERT INTO class_messages (class_id, user_id, user_name, user_role, message)
@@ -1332,9 +1395,105 @@ def get_subject_attendance(user: dict = Depends(get_current_user)):
     return rows
 
 
+@app.get("/api/attendance/roster/{course_id}")
+def get_course_attendance_roster(course_id: int, user: dict = Depends(require_role(["teacher", "hod"]))):
+    """Returns enrolled student roster for a course so Teacher or HOD can mark a new attendance session."""
+    conn = database.get_db()
+    cursor = conn.cursor()
+    cursor.execute("SELECT id, code, title, teacher_id, section FROM courses WHERE id = ?", (course_id,))
+    course = cursor.fetchone()
+    if not course:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Course not found.")
+    if user["role"] == "teacher" and course["teacher_id"] != user["id"]:
+        conn.close()
+        raise HTTPException(status_code=403, detail="You can only mark attendance for your assigned courses.")
+
+    cursor.execute("""
+        SELECT e.id as enrollment_id, e.student_id, e.classes_held, e.classes_attended, e.attendance_pct,
+               u.full_name as student_name, u.identifier as roll_no
+        FROM enrollments e
+        JOIN users u ON e.student_id = u.id
+        WHERE e.course_id = ?
+        ORDER BY u.identifier ASC, u.full_name ASC
+    """, (course_id,))
+    students = [dict(r) for r in cursor.fetchall()]
+
+    cursor.execute("SELECT COALESCE(MAX(session_number), 0) as max_num FROM attendance_logs WHERE course_id = ?", (course_id,))
+    next_session = (cursor.fetchone()["max_num"] or 0) + 1
+    conn.close()
+
+    return {
+        "course": dict(course),
+        "next_session_number": next_session,
+        "students": students
+    }
+
+
+@app.post("/api/attendance/mark-session")
+def mark_session_attendance(req: MarkSessionAttendanceRequest, user: dict = Depends(require_role(["teacher", "hod"]))):
+    """Allows Teacher (own courses) or HOD (all departmental courses) to mark and upload a new class attendance session."""
+    if not req.records:
+        raise HTTPException(status_code=400, detail="At least one student attendance entry is required.")
+
+    conn = database.get_db()
+    cursor = conn.cursor()
+    cursor.execute("SELECT id, code, title, teacher_id FROM courses WHERE id = ?", (req.course_id,))
+    course = cursor.fetchone()
+    if not course:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Course not found.")
+    if user["role"] == "teacher" and course["teacher_id"] != user["id"]:
+        conn.close()
+        raise HTTPException(status_code=403, detail="You can only mark attendance for your assigned courses.")
+
+    valid_statuses = {"Present", "Absent", "Late", "Excused"}
+    s_date = (req.session_date or datetime.now().strftime("%Y-%m-%d")).strip()
+    topic = (req.topic or "Class Lecture Session").strip()
+    mode = (req.mode or "In-Person").strip()
+
+    updated_count = 0
+    for entry in req.records:
+        cursor.execute("SELECT id, student_id, course_id, classes_held, classes_attended FROM enrollments WHERE id = ? AND course_id = ?", (entry.enrollment_id, req.course_id))
+        enr = cursor.fetchone()
+        if not enr:
+            continue
+
+        status_val = entry.status if entry.status in valid_statuses else "Present"
+        cursor.execute("SELECT COALESCE(MAX(session_number), 0) as max_num FROM attendance_logs WHERE enrollment_id = ?", (enr["id"],))
+        next_num = (cursor.fetchone()["max_num"] or 0) + 1
+        remarks = (entry.remarks or "").strip() or ("Attended full session" if status_val in ("Present", "Late") else "Marked absent")
+
+        cursor.execute("""
+            INSERT INTO attendance_logs (enrollment_id, student_id, course_id, session_number, session_date, topic, mode, status, remarks, marked_by)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (enr["id"], enr["student_id"], req.course_id, next_num, s_date, topic, mode, status_val, remarks, user["full_name"]))
+
+        cursor.execute("SELECT status FROM attendance_logs WHERE enrollment_id = ?", (enr["id"],))
+        all_logs = cursor.fetchall()
+        held = len(all_logs)
+        attended = sum(1 for l in all_logs if l["status"] in ("Present", "Late", "Excused"))
+        pct = max(0, min(100, round((attended / held) * 100))) if held > 0 else 0
+
+        cursor.execute("""
+            UPDATE enrollments
+            SET classes_held = ?, classes_attended = ?, attendance_pct = ?
+            WHERE id = ?
+        """, (held, attended, pct, enr["id"]))
+        updated_count += 1
+
+    conn.commit()
+    conn.close()
+    return {
+        "success": True,
+        "message": f"Uploaded {course['code']} attendance for {updated_count} student(s) on {s_date}.",
+        "updated_count": updated_count
+    }
+
+
 @app.post("/api/attendance/update")
-def update_subject_attendance(req: UpdateAttendanceRequest, user: dict = Depends(require_role(["teacher", "hod", "admin"]))):
-    """Updates attendance for a single enrolled student subject and recalculates threshold status."""
+def update_subject_attendance(req: UpdateAttendanceRequest, user: dict = Depends(require_role(["hod"]))):
+    """Updates uploaded attendance for a single enrolled student subject (Strictly HOD-only)."""
     conn = database.get_db()
     cursor = conn.cursor()
 
@@ -1348,10 +1507,6 @@ def update_subject_attendance(req: UpdateAttendanceRequest, user: dict = Depends
     if not row:
         conn.close()
         raise HTTPException(status_code=404, detail="Enrollment record not found.")
-
-    if user["role"] == "teacher" and row["teacher_id"] != user["id"]:
-        conn.close()
-        raise HTTPException(status_code=403, detail="You can only modify attendance for your assigned courses.")
 
     held = req.classes_held if (req.classes_held is not None and req.classes_held > 0) else (row["classes_held"] or 24)
     if req.attendance_pct is not None and req.classes_attended is None:
@@ -1373,6 +1528,140 @@ def update_subject_attendance(req: UpdateAttendanceRequest, user: dict = Depends
     return {
         "success": True,
         "message": f"Updated {row['code']} attendance to {pct}% ({attended}/{held} classes).",
+        "attendance_pct": pct,
+        "classes_attended": attended,
+        "classes_held": held
+    }
+
+
+@app.get("/api/attendance/{enrollment_id}/details")
+def get_attendance_details(enrollment_id: int, user: dict = Depends(get_current_user)):
+    """
+    Returns detailed subject-wise attendance record and lecture-by-lecture session logs
+    for a specific student enrollment.
+    """
+    conn = database.get_db()
+    cursor = conn.cursor()
+    cursor.execute("""
+        SELECT e.*, u.full_name as student_name, u.identifier as roll_no, u.section,
+               c.code as course_code, c.title as course_title, c.credit_hours, c.teacher_id,
+               t.full_name as teacher_name
+        FROM enrollments e
+        JOIN users u ON e.student_id = u.id
+        JOIN courses c ON e.course_id = c.id
+        LEFT JOIN users t ON c.teacher_id = t.id
+        WHERE e.id = ?
+    """, (enrollment_id,))
+    row = cursor.fetchone()
+    if not row:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Attendance record not found.")
+
+    record = dict(row)
+    role = user["role"]
+    if role in ["student", "cr"] and record["student_id"] != user["id"]:
+        conn.close()
+        raise HTTPException(status_code=403, detail="Access Denied: You can only view your own attendance details.")
+    if role == "teacher" and record["teacher_id"] != user["id"]:
+        conn.close()
+        raise HTTPException(status_code=403, detail="Access Denied: This record belongs to another instructor's course.")
+
+    cursor.execute("""
+        SELECT * FROM attendance_logs
+        WHERE enrollment_id = ?
+        ORDER BY session_number DESC, id DESC
+    """, (enrollment_id,))
+    logs = [dict(r) for r in cursor.fetchall()]
+
+    present_cnt = sum(1 for l in logs if l["status"] == "Present")
+    late_cnt = sum(1 for l in logs if l["status"] == "Late")
+    absent_cnt = sum(1 for l in logs if l["status"] == "Absent")
+    excused_cnt = sum(1 for l in logs if l["status"] == "Excused")
+
+    conn.close()
+    record["logs"] = logs
+    record["breakdown"] = {
+        "present": present_cnt,
+        "late": late_cnt,
+        "absent": absent_cnt,
+        "excused": excused_cnt,
+        "total_sessions": len(logs)
+    }
+    record["can_edit"] = (role == "hod")
+    record["can_mark"] = role in ["teacher", "hod"]
+    return record
+
+
+@app.post("/api/attendance/{enrollment_id}/logs")
+def update_or_add_attendance_log(
+    enrollment_id: int,
+    req: AttendanceLogActionRequest,
+    user: dict = Depends(require_role(["teacher", "hod"]))
+):
+    """
+    Adds a new lecture attendance session (Teacher & HOD) OR edits an existing uploaded
+    lecture attendance log (Strictly HOD-only), and recalculates attendance percentage.
+    """
+    if req.log_id is not None and user["role"] != "hod":
+        raise HTTPException(status_code=403, detail="Access Denied: Only the HOD has access to edit uploaded attendance.")
+
+    conn = database.get_db()
+    cursor = conn.cursor()
+    cursor.execute("""
+        SELECT e.*, c.teacher_id, c.code
+        FROM enrollments e
+        JOIN courses c ON e.course_id = c.id
+        WHERE e.id = ?
+    """, (enrollment_id,))
+    row = cursor.fetchone()
+    if not row:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Enrollment record not found.")
+    if user["role"] == "teacher" and row["teacher_id"] != user["id"]:
+        conn.close()
+        raise HTTPException(status_code=403, detail="You can only mark attendance for your assigned courses.")
+
+    valid_statuses = ["Present", "Absent", "Late", "Excused"]
+    status_val = req.status if req.status in valid_statuses else "Present"
+
+    if req.log_id is not None:
+        cursor.execute("""
+            UPDATE attendance_logs
+            SET status = ?, remarks = COALESCE(NULLIF(?, ''), remarks), marked_by = ?
+            WHERE id = ? AND enrollment_id = ?
+        """, (status_val, req.remarks or "", user["full_name"], req.log_id, enrollment_id))
+        msg = f"Session status updated to {status_val}."
+    else:
+        cursor.execute("SELECT COALESCE(MAX(session_number), 0) as max_num FROM attendance_logs WHERE enrollment_id = ?", (enrollment_id,))
+        next_num = (cursor.fetchone()["max_num"] or 0) + 1
+        s_date = req.session_date or datetime.now().strftime("%Y-%m-%d")
+        topic = (req.topic or f"Lecture Session #{next_num}").strip()
+        mode = req.mode or "In-Person"
+        remarks = req.remarks or ("Attended full session" if status_val in ["Present", "Late"] else "Marked absent by instructor")
+        cursor.execute("""
+            INSERT INTO attendance_logs (enrollment_id, student_id, course_id, session_number, session_date, topic, mode, status, remarks, marked_by)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (enrollment_id, row["student_id"], row["course_id"], next_num, s_date, topic, mode, status_val, remarks, user["full_name"]))
+        msg = f"Recorded new Lecture #{next_num} ({status_val})."
+
+    # Recalculate attendance totals from logs
+    cursor.execute("SELECT status FROM attendance_logs WHERE enrollment_id = ?", (enrollment_id,))
+    all_logs = cursor.fetchall()
+    held = len(all_logs) if all_logs else (row["classes_held"] or 1)
+    attended = sum(1 for l in all_logs if l["status"] in ("Present", "Late", "Excused")) if all_logs else (row["classes_attended"] or 0)
+    pct = max(0, min(100, round((attended / held) * 100))) if held > 0 else 0
+
+    cursor.execute("""
+        UPDATE enrollments
+        SET classes_held = ?, classes_attended = ?, attendance_pct = ?
+        WHERE id = ?
+    """, (held, attended, pct, enrollment_id))
+    conn.commit()
+    conn.close()
+
+    return {
+        "success": True,
+        "message": f"{msg} Updated {row['code']} attendance: {pct}% ({attended}/{held}).",
         "attendance_pct": pct,
         "classes_attended": attended,
         "classes_held": held
@@ -1682,7 +1971,8 @@ def get_courses(user: dict = Depends(get_current_user)):
     if role in ["student", "cr"]:
         cursor.execute("""
             SELECT c.*, u.full_name as teacher_name, u.email as teacher_email, u.office_room,
-                   e.classes_held, e.classes_attended, e.attendance_pct, e.total_marks, e.grade
+                   e.id as enrollment_id, e.classes_held, e.classes_attended, e.attendance_pct,
+                   e.midterm_marks, e.sessional_marks, e.final_marks, e.total_marks, e.grade
             FROM courses c
             JOIN enrollments e ON c.id = e.course_id
             JOIN users u ON c.teacher_id = u.id
@@ -1706,6 +1996,9 @@ def get_courses(user: dict = Depends(get_current_user)):
 
     courses = [dict(row) for row in cursor.fetchall()]
 
+    cursor.execute("SELECT module_id FROM module_progress WHERE user_id = ? AND is_completed = 1", (user_id,))
+    completed_module_ids = {r["module_id"] for r in cursor.fetchall()}
+
     for c in courses:
         cursor.execute("""
             SELECT id, week_number, title, description, resources_json, created_at
@@ -1719,6 +2012,7 @@ def get_courses(user: dict = Depends(get_current_user)):
                 m_dict["resources"] = json.loads(m_dict["resources_json"] or "[]")
             except:
                 m_dict["resources"] = []
+            m_dict["is_completed"] = m_dict["id"] in completed_module_ids
             modules.append(m_dict)
         c["modules"] = modules
 
@@ -1745,7 +2039,8 @@ def add_module(course_id: int, req: CreateModuleRequest, user: dict = Depends(re
         "title": req.resource_title,
         "type": req.resource_type,
         "size": "2.8 MB",
-        "file": req.resource_file
+        "file": req.resource_file,
+        "content": f"{req.title}\n\n{req.description}\n\nResource: {req.resource_title} ({req.resource_file})"
     }]
 
     cursor.execute("""
@@ -1756,6 +2051,192 @@ def add_module(course_id: int, req: CreateModuleRequest, user: dict = Depends(re
     conn.commit()
     conn.close()
     return {"success": True, "message": "Course module and materials uploaded successfully!"}
+
+
+@app.post("/api/courses/{course_id}/modules/upload")
+async def upload_module_with_file(
+    course_id: int,
+    week_number: int = Form(...),
+    title: str = Form(...),
+    description: str = Form(""),
+    resource_title: str = Form(...),
+    resource_file: str = Form(""),
+    file: Optional[UploadFile] = File(None),
+    user: dict = Depends(require_role(["teacher", "hod", "admin"]))
+):
+    """Uploads a weekly course module with an optional real document attachment."""
+    conn = database.get_db()
+    cursor = conn.cursor()
+
+    stored_file = None
+    final_filename = resource_file.strip() or "Module_Document.pdf"
+    size_label = "Document"
+    if file and file.filename:
+        final_filename = os.path.basename(file.filename)
+        stored_name = f"{uuid.uuid4().hex[:8]}_{final_filename}"
+        stored_path = os.path.join(MODULES_DIR, stored_name)
+        file_bytes = await file.read()
+        with open(stored_path, "wb") as f_out:
+            f_out.write(file_bytes)
+        stored_file = stored_name
+        kb = max(1, round(len(file_bytes) / 1024))
+        size_label = f"{kb} KB"
+
+    ext = os.path.splitext(final_filename)[1].lower()
+    res_type = "pdf" if ext == ".pdf" else ("code" if ext in (".py", ".sql", ".js", ".cpp", ".java") else "doc")
+
+    resources = [{
+        "title": resource_title.strip(),
+        "type": res_type,
+        "size": size_label,
+        "file": final_filename,
+        "stored_file": stored_file,
+        "content": f"{title}\n\n{description}\n\nResource: {resource_title} ({final_filename})"
+    }]
+
+    cursor.execute("""
+        INSERT INTO modules (course_id, week_number, title, description, resources_json)
+        VALUES (?, ?, ?, ?, ?)
+    """, (course_id, week_number, title.strip(), description.strip(), json.dumps(resources)))
+    conn.commit()
+    conn.close()
+    return {"success": True, "message": "Course module and document uploaded successfully!"}
+
+
+@app.post("/api/modules/{module_id}/toggle-complete")
+def toggle_module_completion(module_id: int, user: dict = Depends(get_current_user)):
+    """Toggles a module's completed state for the current user."""
+    conn = database.get_db()
+    cursor = conn.cursor()
+    cursor.execute("SELECT id, title FROM modules WHERE id = ?", (module_id,))
+    mod = cursor.fetchone()
+    if not mod:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Module not found.")
+
+    cursor.execute("SELECT id, is_completed FROM module_progress WHERE user_id = ? AND module_id = ?", (user["id"], module_id))
+    existing = cursor.fetchone()
+    if existing and existing["is_completed"] == 1:
+        cursor.execute("UPDATE module_progress SET is_completed = 0 WHERE id = ?", (existing["id"],))
+        new_state = False
+    elif existing:
+        cursor.execute("UPDATE module_progress SET is_completed = 1, completed_at = CURRENT_TIMESTAMP WHERE id = ?", (existing["id"],))
+        new_state = True
+    else:
+        cursor.execute("INSERT INTO module_progress (user_id, module_id, is_completed) VALUES (?, ?, 1)", (user["id"], module_id))
+        new_state = True
+
+    conn.commit()
+    conn.close()
+    return {
+        "success": True,
+        "module_id": module_id,
+        "is_completed": new_state,
+        "message": f"Marked '{mod['title']}' as {'completed' if new_state else 'incomplete'}."
+    }
+
+
+@app.get("/api/modules/{module_id}/resource/{res_index}/download")
+def download_module_resource(module_id: int, res_index: int, user: dict = Depends(get_current_user)):
+    """Generates and downloads a real sample file for any module resource."""
+    conn = database.get_db()
+    cursor = conn.cursor()
+    cursor.execute("""
+        SELECT m.*, c.code as course_code, c.title as course_title
+        FROM modules m
+        JOIN courses c ON m.course_id = c.id
+        WHERE m.id = ?
+    """, (module_id,))
+    mod = cursor.fetchone()
+    conn.close()
+    if not mod:
+        raise HTTPException(status_code=404, detail="Module not found.")
+
+    try:
+        resources = json.loads(mod["resources_json"] or "[]")
+    except Exception:
+        resources = []
+    if res_index < 0 or res_index >= len(resources):
+        raise HTTPException(status_code=404, detail="Resource not found.")
+
+    res = resources[res_index]
+    filename = str(res.get("file") or f"module_{module_id}_resource_{res_index}.txt")
+    if filename.startswith("http"):
+        filename = f"{mod['course_code']}_Week{mod['week_number']}_Resource.txt"
+
+    stored_file = res.get("stored_file")
+    if stored_file:
+        stored_path = os.path.join(MODULES_DIR, os.path.basename(stored_file))
+        if os.path.exists(stored_path):
+            return FileResponse(path=stored_path, filename=os.path.basename(filename))
+
+    if filename.lower().endswith(".json"):
+        return Response(
+            content=json.dumps(res, indent=2).encode("utf-8"),
+            media_type="application/json",
+            headers={"Content-Disposition": f'attachment; filename="{os.path.basename(filename)}"'}
+        )
+
+    # Compose readable content
+    lines = [
+        f"SLATE ACADEMIC PORTAL - COURSE MATERIAL",
+        f"Course: {mod['course_code']} - {mod['course_title']}",
+        f"Module: Week {mod['week_number']} - {mod['title']}",
+        f"Resource: {res.get('title', 'Learning Material')}",
+        "=" * 60,
+        "",
+    ]
+    if res.get("code"):
+        lines.append(res["code"])
+    elif res.get("content"):
+        lines.append(res["content"])
+    elif res.get("slides"):
+        for idx, sl in enumerate(res["slides"], 1):
+            lines.append(f"Slide {idx}: {sl.get('heading', '')}")
+            for b in sl.get("bullets", []):
+                lines.append(f"  - {b}")
+            lines.append("")
+    elif res.get("questions"):
+        for idx, q in enumerate(res["questions"], 1):
+            lines.append(f"Q{idx}. {q.get('q', '')}")
+            for oi, opt in enumerate(q.get("options", [])):
+                lines.append(f"   [{oi+1}] {opt}")
+            lines.append(f"   Answer: {q.get('options', [''])[q.get('answer', 0)]} — {q.get('explain', '')}")
+            lines.append("")
+    else:
+        lines.append(mod["description"] or "Course reference material.")
+
+    text_body = "\n".join(lines)
+
+    # If target filename ends with .pdf, build a real PDF using ReportLab
+    if filename.lower().endswith(".pdf"):
+        buf = io.BytesIO()
+        doc = SimpleDocTemplate(buf, pagesize=letter, topMargin=42, bottomMargin=42, leftMargin=45, rightMargin=45)
+        styles = getSampleStyleSheet()
+        story = [
+            Paragraph(f"<b>SLATE - {mod['course_code']}: {mod['course_title']}</b>", styles["Heading2"]),
+            Paragraph(f"Week {mod['week_number']}: {mod['title']}", styles["Heading3"]),
+            Paragraph(f"<i>{res.get('title', '')}</i>", styles["Normal"]),
+            Spacer(1, 12),
+        ]
+        for line in lines[6:]:
+            safe_line = line.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+            if safe_line.strip():
+                story.append(Paragraph(safe_line, styles["Normal"]))
+            else:
+                story.append(Spacer(1, 6))
+        doc.build(story)
+        return Response(
+            content=buf.getvalue(),
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'attachment; filename="{os.path.basename(filename)}"'}
+        )
+
+    return Response(
+        content=text_body.encode("utf-8"),
+        media_type="text/plain; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{os.path.basename(filename)}"'}
+    )
 
 # -------------------------------------------------------------
 # 8. ASSIGNMENTS & TEACHER GRADING
@@ -1771,7 +2252,8 @@ def get_assignments(user: dict = Depends(get_current_user)):
         cursor.execute("""
             SELECT a.*, c.code as course_code, c.title as course_title, u.full_name as teacher_name,
                    s.id as submission_id, s.marks, s.feedback, s.ai_score_pct, s.human_score_pct,
-                   s.ai_classification, s.status as submission_status, s.submission_date, s.file_name as submitted_file
+                   s.ai_classification, s.ai_flagged_reason, s.content as submitted_content,
+                   s.status as submission_status, s.submission_date, s.file_name as submitted_file
             FROM assignments a
             JOIN courses c ON a.course_id = c.id
             JOIN users u ON c.teacher_id = u.id
@@ -2193,6 +2675,77 @@ def get_teachers():
 
     conn.close()
     return teachers
+
+
+@app.get("/api/consultations")
+def get_consultations(user: dict = Depends(get_current_user)):
+    """Lists booked faculty office-hour consultations for the active user."""
+    conn = database.get_db()
+    cursor = conn.cursor()
+    if user["role"] in ["teacher", "hod"]:
+        cursor.execute("""
+            SELECT fc.*, u.full_name as student_name, u.identifier as roll_no,
+                   f.full_name as faculty_name, f.office_room
+            FROM faculty_consultations fc
+            JOIN users u ON fc.student_id = u.id
+            JOIN users f ON fc.faculty_id = f.id
+            WHERE fc.faculty_id = ?
+            ORDER BY fc.slot_date ASC, fc.id DESC
+        """, (user["id"],))
+    else:
+        cursor.execute("""
+            SELECT fc.*, u.full_name as student_name, u.identifier as roll_no,
+                   f.full_name as faculty_name, f.office_room
+            FROM faculty_consultations fc
+            JOIN users u ON fc.student_id = u.id
+            JOIN users f ON fc.faculty_id = f.id
+            WHERE fc.student_id = ?
+            ORDER BY fc.slot_date ASC, fc.id DESC
+        """, (user["id"],))
+    rows = [dict(r) for r in cursor.fetchall()]
+    conn.close()
+    return rows
+
+
+@app.post("/api/consultations")
+def book_consultation(req: BookConsultationRequest, user: dict = Depends(require_role(["student", "cr"]))):
+    """Books an interactive office-hours consultation slot with a faculty member."""
+    conn = database.get_db()
+    cursor = conn.cursor()
+    cursor.execute("SELECT full_name FROM users WHERE id = ? AND role IN ('teacher', 'hod')", (req.faculty_id,))
+    fac = cursor.fetchone()
+    if not fac:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Faculty member not found.")
+
+    cursor.execute("""
+        INSERT INTO faculty_consultations (student_id, faculty_id, slot_date, slot_time, topic, status)
+        VALUES (?, ?, ?, ?, ?, 'Confirmed')
+    """, (user["id"], req.faculty_id, req.slot_date, req.slot_time, req.topic.strip()))
+    conn.commit()
+    conn.close()
+    return {"success": True, "message": f"Consultation confirmed with {fac['full_name']} on {req.slot_date} ({req.slot_time})."}
+
+
+@app.post("/api/fees/pay-demo")
+def simulate_fee_payment(user: dict = Depends(require_role(["student", "cr"]))):
+    """Simulates instant online challan payment for testing fee clearance & final admit card unlock."""
+    conn = database.get_db()
+    cursor = conn.cursor()
+    cursor.execute("SELECT id, challan_no, status FROM fee_records WHERE student_id = ? ORDER BY id DESC LIMIT 1", (user["id"],))
+    fee = cursor.fetchone()
+    if not fee:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Fee voucher not found.")
+    if fee["status"] == "Paid":
+        conn.close()
+        return {"success": True, "message": f"Challan {fee['challan_no']} is already marked PAID."}
+
+    today = datetime.now().strftime("%Y-%m-%d")
+    cursor.execute("UPDATE fee_records SET status = 'Paid', paid_date = ? WHERE id = ?", (today, fee["id"]))
+    conn.commit()
+    conn.close()
+    return {"success": True, "message": f"Payment received! Challan {fee['challan_no']} is now PAID."}
 
 @app.put("/api/profile")
 def update_profile(req: UpdateProfileRequest, user: dict = Depends(get_current_user)):

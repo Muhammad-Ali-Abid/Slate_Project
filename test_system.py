@@ -492,12 +492,20 @@ def run_tests():
     assert "HU-302" not in pdf_text, "Short-attendance subject HU-302 must be EXCLUDED from Admit Card PDF!"
     print("    Verified Admit Card PDF contains 4 eligible subjects and strictly excludes HU-302 (62%).")
 
-    # Dynamically update CS-301 attendance via Teacher to < 75% and verify PDF dynamically updates
+    # Dynamically update CS-301 attendance via HOD (only HOD can edit uploaded attendance) to < 75% and verify PDF dynamically updates
     cs301_enrollment = [s for s in subj_records if s["code"] == "CS-301"][0]["enrollment_id"]
     dr_zeeshan_tok = client.post("/api/auth/login", json={"identifier": "EMP-CS-115", "password": "teacher123"}).json()["token"]
-    upd_att = client.post(
+    blocked_teacher_upd = client.post(
         "/api/attendance/update",
         headers={"Authorization": f"Bearer {dr_zeeshan_tok}"},
+        json={"enrollment_id": cs301_enrollment, "classes_attended": 14, "classes_held": 24},
+    )
+    assert blocked_teacher_upd.status_code == 403, f"Teacher must be blocked from editing uploaded attendance: {blocked_teacher_upd.text}"
+    hod_headers = {"Authorization": f"Bearer {hod_tok}"}
+    admin_headers = {"Authorization": f"Bearer {admin_tok}"}
+    upd_att = client.post(
+        "/api/attendance/update",
+        headers=hod_headers,
         json={"enrollment_id": cs301_enrollment, "classes_attended": 14, "classes_held": 24},
     )
     assert upd_att.status_code == 200, upd_att.text
@@ -567,11 +575,163 @@ def run_tests():
     assert client.get("/api/auth/me", headers=bilal_headers).status_code == 401
     print("    Verified Logout invalidates session and rejects unauthenticated requests with HTTP 401.")
 
+    # -------------------------------------------------------------
+    # Test 14: Update 4 - Interactive Modules, Detailed Attendance Logs & Consultations
+    # -------------------------------------------------------------
+    print("\n>>> 14. Testing Update 4 Interactive Endpoints (Modules, Attendance Logs, Consultations)...")
+    bilal_tok2 = client.post("/api/auth/login", json={"identifier": "FA22-BCS-042", "password": "student123"}).json()["token"]
+    bilal_h2 = {"Authorization": f"Bearer {bilal_tok2}"}
+
+    # 14.1 Courses & Modules across all 5 subjects + completion toggle + resource download
+    courses_res = client.get("/api/courses", headers=bilal_h2)
+    assert courses_res.status_code == 200
+    courses_list = courses_res.json()
+    assert len(courses_list) == 5
+    assert all(len(c["modules"]) >= 1 for c in courses_list), "Every course should have sample modules!"
+    first_mod_id = courses_list[0]["modules"][0]["id"]
+    toggle_mod = client.post(f"/api/modules/{first_mod_id}/toggle-complete", headers=bilal_h2)
+    assert toggle_mod.status_code == 200
+    dl_mod = client.get(f"/api/modules/{first_mod_id}/resource/0/download", headers=bilal_h2)
+    assert dl_mod.status_code == 200 and dl_mod.headers["content-type"] == "application/pdf"
+    print("    Verified rich modules across 5 courses, completion toggle, and PDF resource download.")
+
+    # 14.2 Detailed Attendance Logs & Teacher Session Marker
+    att_list = client.get("/api/attendance", headers=bilal_h2).json()
+    hu302_eid = [s for s in att_list if s["code"] == "HU-302"][0]["enrollment_id"]
+    det_res = client.get(f"/api/attendance/{hu302_eid}/details", headers=bilal_h2)
+    assert det_res.status_code == 200
+    det_data = det_res.json()
+    assert len(det_data["logs"]) == det_data["classes_held"]
+    assert det_data["breakdown"]["absent"] > 0
+
+    # Teacher (Prof. Sarah Khan, ID 5 teaches HU-302) marks a new Present session and checks recalculation
+    sarah_tok = client.post("/api/auth/login", json={"identifier": "EMP-CS-108", "password": "teacher123"}).json()["token"]
+    add_sess = client.post(
+        f"/api/attendance/{hu302_eid}/logs",
+        headers={"Authorization": f"Bearer {sarah_tok}"},
+        json={"session_date": "2026-11-27", "topic": "Technical Proposal Workshop", "mode": "In-Person", "status": "Present"},
+    )
+    assert add_sess.status_code == 200, add_sess.text
+    assert add_sess.json()["classes_held"] == det_data["classes_held"] + 1
+    print("    Verified Detailed Attendance Logs & Teacher session marking recalculates attendance %.")
+
+    # 14.3 Faculty Consultation Booking
+    book_res = client.post(
+        "/api/consultations",
+        headers=bilal_h2,
+        json={"faculty_id": 4, "slot_date": "2026-12-02", "slot_time": "02:00 PM - 02:20 PM", "topic": "A* Heuristic Tie-breaking"},
+    )
+    assert book_res.status_code == 200
+    cons_list = client.get("/api/consultations", headers=bilal_h2).json()
+    assert any(c["topic"] == "A* Heuristic Tie-breaking" for c in cons_list)
+    print("    Verified Faculty Consultation booking & retrieval.")
+
+    # 14.4 Verify UI HTML/JS contains interactive modals and new-window handlers
+    assert "modal-module-viewer" in html_check
+    assert "modal-resource-preview" in html_check
+    assert "modal-attendance-detail" in html_check
+    assert "modal-faculty-detail" in html_check
+    assert "modal-detail-drawer" in html_check
+    assert "openModuleModal" in js_check
+    assert "openAttendanceDetail" in js_check
+    assert "openPrintWindow" in js_check
+    print("    Verified all Update 4 interactive modal & new-window UI bindings.")
+
+    # -------------------------------------------------------------
+    # Test 15: Update 5 - Module Downloads, Ended Class Unavailability, Attendance Mark vs HOD-Only Edit
+    # -------------------------------------------------------------
+    print("\n>>> 15. Testing Update 5 (Module Downloads, Ended Class Unavailability, Attendance RBAC)...")
+    # 15.1 Upload real module document and download it back
+    asim_tok = client.post("/api/auth/login", json={"identifier": "EMP-CS-101", "password": "teacher123"}).json()["token"]
+    asim_headers = {"Authorization": f"Bearer {asim_tok}"}
+    up_mod = client.post(
+        "/api/courses/1/modules/upload",
+        headers=asim_headers,
+        data={
+            "week_number": "9",
+            "title": "Module 09: Reinforcement Learning",
+            "description": "Q-Learning and Policy Gradients",
+            "resource_title": "RL Lecture Notes",
+            "resource_file": "RL_Notes.txt",
+        },
+        files={"file": ("RL_Notes.txt", b"Q(s,a) <- Q(s,a) + alpha * (r + gamma * max Q(s',a') - Q(s,a))", "text/plain")},
+    )
+    assert up_mod.status_code == 200, up_mod.text
+    c1_mods = [c for c in client.get("/api/courses", headers=bilal_h2).json() if c["id"] == 1][0]["modules"]
+    rl_mod = [m for m in c1_mods if m["week_number"] == 9][0]
+    dl_rl = client.get(f"/api/modules/{rl_mod['id']}/resource/0/download", headers=bilal_h2)
+    assert dl_rl.status_code == 200 and b"Q(s,a)" in dl_rl.content
+    print("    Verified real module document upload & download.")
+
+    # 15.2 Virtual class ended -> unavailable for ALL persons (Student, Teacher, HOD, Admin)
+    vc_res = client.post(
+        "/api/classes",
+        headers=asim_headers,
+        json={"course_id": 1, "title": "Temp Live Class", "description": "Testing end lock", "scheduled_time": "2026-11-27 12:00", "is_immediate": True},
+    )
+    assert vc_res.status_code == 200
+    vc_id = vc_res.json()["class_id"]
+    assert client.post(f"/api/classes/{vc_id}/join", headers=bilal_h2).status_code == 200
+    assert client.post(f"/api/classes/{vc_id}/end", headers=asim_headers).status_code == 200
+
+    for label, hdrs in [("Student", bilal_h2), ("Teacher", asim_headers), ("HOD", hod_headers), ("Admin", admin_headers)]:
+        j_res = client.post(f"/api/classes/{vc_id}/join", headers=hdrs)
+        p_res = client.get(f"/api/classes/{vc_id}/participants", headers=hdrs)
+        m_res = client.post(f"/api/classes/{vc_id}/messages", headers=hdrs, json={"message": "Still here?"})
+        assert j_res.status_code == 410, f"{label} should be blocked from joining ended class, got {j_res.status_code}"
+        assert p_res.status_code == 410, f"{label} should be blocked from participants of ended class"
+        assert m_res.status_code == 410, f"{label} should be blocked from messaging ended class"
+    print("    Verified ended virtual class is strictly unavailable (410) for Student, Teacher, HOD, and Admin.")
+
+    # 15.3 Teacher & HOD can mark attendance; ONLY HOD can edit uploaded attendance
+    roster_res = client.get("/api/attendance/roster/1", headers=asim_headers)
+    assert roster_res.status_code == 200
+    roster_students = roster_res.json()["students"]
+    assert len(roster_students) > 0
+    mark_res = client.post(
+        "/api/attendance/mark-session",
+        headers=asim_headers,
+        json={
+            "course_id": 1,
+            "session_date": "2026-11-27",
+            "topic": "MDP & Value Iteration",
+            "mode": "In-Person",
+            "records": [{"enrollment_id": st["enrollment_id"], "status": "Present", "remarks": "On time"} for st in roster_students],
+        },
+    )
+    assert mark_res.status_code == 200, mark_res.text
+
+    target_eid = roster_students[0]["enrollment_id"]
+    det_t = client.get(f"/api/attendance/{target_eid}/details", headers=asim_headers).json()
+    assert det_t["can_mark"] is True and det_t["can_edit"] is False
+    latest_log_id = det_t["logs"][0]["id"]
+
+    # Teacher & Admin must be blocked (403) from editing uploaded attendance log
+    for role_lbl, hdrs in [("Teacher", asim_headers), ("Admin", admin_headers)]:
+        edit_blocked = client.post(
+            f"/api/attendance/{target_eid}/logs",
+            headers=hdrs,
+            json={"log_id": latest_log_id, "status": "Absent"},
+        )
+        assert edit_blocked.status_code == 403, f"{role_lbl} must get 403 when editing uploaded attendance, got {edit_blocked.status_code}"
+
+    # HOD CAN edit uploaded attendance log
+    hod_edit = client.post(
+        f"/api/attendance/{target_eid}/logs",
+        headers=hod_headers,
+        json={"log_id": latest_log_id, "status": "Late", "remarks": "Verified late arrival by HOD"},
+    )
+    assert hod_edit.status_code == 200, hod_edit.text
+    assert "attendance-mark-section" in html_check
+    assert "submitMarkedAttendance" in js_check
+    assert "downloadModuleResource" in js_check
+    print("    Verified Teacher/HOD session attendance marking & strict HOD-only editing.")
+
     # Reset clean DB after test suite completes so app starts fresh for user
     database.init_db()
 
     print("\n==================================================================")
-    print("   ALL 13 SLATE INTEGRATION TEST SUITES PASSED WITH 100% SUCCESS! ")
+    print("   ALL 15 SLATE INTEGRATION TEST SUITES PASSED WITH 100% SUCCESS! ")
     print("==================================================================")
 
 if __name__ == "__main__":
