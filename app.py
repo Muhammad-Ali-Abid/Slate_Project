@@ -80,6 +80,8 @@ def get_current_user(request: Request = None, authorization: Optional[str] = Hea
     token = None
     if authorization and authorization.startswith("Bearer "):
         token = authorization.split(" ")[1]
+    elif request and request.query_params.get("token"):
+        token = request.query_params.get("token")
     elif request and "slate_token" in request.cookies:
         token = request.cookies.get("slate_token")
 
@@ -1396,7 +1398,7 @@ def get_subject_attendance(user: dict = Depends(get_current_user)):
 
 
 @app.get("/api/attendance/roster/{course_id}")
-def get_course_attendance_roster(course_id: int, user: dict = Depends(require_role(["teacher", "hod"]))):
+def get_course_attendance_roster(course_id: int, session_date: Optional[str] = None, user: dict = Depends(require_role(["teacher", "hod"]))):
     """Returns enrolled student roster for a course so Teacher or HOD can mark a new attendance session."""
     conn = database.get_db()
     cursor = conn.cursor()
@@ -1408,6 +1410,10 @@ def get_course_attendance_roster(course_id: int, user: dict = Depends(require_ro
     if user["role"] == "teacher" and course["teacher_id"] != user["id"]:
         conn.close()
         raise HTTPException(status_code=403, detail="You can only mark attendance for your assigned courses.")
+
+    check_date = (session_date or datetime.now().strftime("%Y-%m-%d")).strip()
+    cursor.execute("SELECT COUNT(id) as cnt FROM attendance_logs WHERE course_id = ? AND session_date = ?", (course_id, check_date))
+    already_uploaded = (cursor.fetchone()["cnt"] or 0) > 0
 
     cursor.execute("""
         SELECT e.id as enrollment_id, e.student_id, e.classes_held, e.classes_attended, e.attendance_pct,
@@ -1425,6 +1431,8 @@ def get_course_attendance_roster(course_id: int, user: dict = Depends(require_ro
 
     return {
         "course": dict(course),
+        "session_date": check_date,
+        "already_uploaded": already_uploaded,
         "next_session_number": next_session,
         "students": students
     }
@@ -1432,7 +1440,7 @@ def get_course_attendance_roster(course_id: int, user: dict = Depends(require_ro
 
 @app.post("/api/attendance/mark-session")
 def mark_session_attendance(req: MarkSessionAttendanceRequest, user: dict = Depends(require_role(["teacher", "hod"]))):
-    """Allows Teacher (own courses) or HOD (all departmental courses) to mark and upload a new class attendance session."""
+    """Allows Teacher (for not-yet-uploaded sessions on own courses) or HOD to mark and upload a new class attendance session."""
     if not req.records:
         raise HTTPException(status_code=400, detail="At least one student attendance entry is required.")
 
@@ -1451,6 +1459,14 @@ def mark_session_attendance(req: MarkSessionAttendanceRequest, user: dict = Depe
     s_date = (req.session_date or datetime.now().strftime("%Y-%m-%d")).strip()
     topic = (req.topic or "Class Lecture Session").strip()
     mode = (req.mode or "In-Person").strip()
+
+    cursor.execute("SELECT COUNT(id) as cnt FROM attendance_logs WHERE course_id = ? AND session_date = ?", (req.course_id, s_date))
+    if (cursor.fetchone()["cnt"] or 0) > 0 and user["role"] == "teacher":
+        conn.close()
+        raise HTTPException(
+            status_code=409,
+            detail=f"Attendance for {course['code']} on {s_date} has already been uploaded. Only the HOD can access the attendance updating section."
+        )
 
     updated_count = 0
     for entry in req.records:

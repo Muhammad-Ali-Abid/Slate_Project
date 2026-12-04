@@ -641,7 +641,7 @@ def run_tests():
     # Test 15: Update 5 - Module Downloads, Ended Class Unavailability, Attendance Mark vs HOD-Only Edit
     # -------------------------------------------------------------
     print("\n>>> 15. Testing Update 5 (Module Downloads, Ended Class Unavailability, Attendance RBAC)...")
-    # 15.1 Upload real module document and download it back
+    # 15.1 Upload real module document and download it back (both via header and ?token= query param)
     asim_tok = client.post("/api/auth/login", json={"identifier": "EMP-CS-101", "password": "teacher123"}).json()["token"]
     asim_headers = {"Authorization": f"Bearer {asim_tok}"}
     up_mod = client.post(
@@ -661,7 +661,9 @@ def run_tests():
     rl_mod = [m for m in c1_mods if m["week_number"] == 9][0]
     dl_rl = client.get(f"/api/modules/{rl_mod['id']}/resource/0/download", headers=bilal_h2)
     assert dl_rl.status_code == 200 and b"Q(s,a)" in dl_rl.content
-    print("    Verified real module document upload & download.")
+    dl_rl_q = client.get(f"/api/modules/{rl_mod['id']}/resource/0/download?token={bilal_tok2}")
+    assert dl_rl_q.status_code == 200 and "attachment" in dl_rl_q.headers.get("content-disposition", "")
+    print("    Verified real module document upload & synchronous token-authenticated download.")
 
     # 15.2 Virtual class ended -> unavailable for ALL persons (Student, Teacher, HOD, Admin)
     vc_res = client.post(
@@ -700,6 +702,20 @@ def run_tests():
         },
     )
     assert mark_res.status_code == 200, mark_res.text
+
+    # Re-uploading attendance for the same course & date by Teacher must be blocked (409)
+    dup_mark = client.post(
+        "/api/attendance/mark-session",
+        headers=asim_headers,
+        json={
+            "course_id": 1,
+            "session_date": "2026-11-27",
+            "topic": "Duplicate attempt",
+            "mode": "In-Person",
+            "records": [{"enrollment_id": st["enrollment_id"], "status": "Absent", "remarks": ""} for st in roster_students],
+        },
+    )
+    assert dup_mark.status_code == 409, f"Teacher must not re-upload already-uploaded attendance, got {dup_mark.status_code}"
 
     target_eid = roster_students[0]["enrollment_id"]
     det_t = client.get(f"/api/attendance/{target_eid}/details", headers=asim_headers).json()

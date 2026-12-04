@@ -52,11 +52,23 @@ const app = {
   // -------------------------------------------------------------
   async init() {
     this.installAuthFetchInterceptor();
+    if (window.innerWidth > 900 && localStorage.getItem('slate_sidebar_collapsed') === 'true') {
+      document.body.classList.add('sidebar-collapsed');
+    }
     this.bindEvents();
     await this.fetchCurrentUser();
     await this.loadEnrollmentStatusBadge();
     await this.loadView(this.activeView);
     if (window.lucide) lucide.createIcons();
+  },
+
+  toggleSidebar() {
+    if (window.innerWidth <= 900) {
+      document.getElementById('sidebar')?.classList.toggle('open');
+      return;
+    }
+    const collapsed = document.body.classList.toggle('sidebar-collapsed');
+    localStorage.setItem('slate_sidebar_collapsed', collapsed ? 'true' : 'false');
   },
 
   installAuthFetchInterceptor() {
@@ -309,11 +321,21 @@ const app = {
     const btnLodgeComplaint = document.getElementById('btn-lodge-complaint');
     if (btnLodgeComplaint) btnLodgeComplaint.style.display = isStudentOrCr ? 'inline-flex' : 'none';
 
-    // Role specific desks
+    // Role specific desks & left rail category visibility
     document.getElementById('nav-cr-desk').style.display = isCr ? 'block' : 'none';
     document.getElementById('nav-teacher-desk').style.display = isTeacher ? 'block' : 'none';
     document.getElementById('nav-hod-desk').style.display = isHod ? 'block' : 'none';
     document.getElementById('nav-admin-desk').style.display = isAdmin ? 'block' : 'none';
+
+    const railRecords = document.getElementById('rail-cat-records');
+    if (railRecords) railRecords.style.display = isStudentOrCr ? 'flex' : 'none';
+    const railDesk = document.getElementById('rail-cat-desk');
+    const railDeskLbl = document.getElementById('rail-desk-label');
+    if (railDesk) railDesk.style.display = (isCr || isTeacher || isHod || isAdmin) ? 'flex' : 'none';
+    if (railDeskLbl) {
+      railDeskLbl.textContent = isTeacher ? 'Faculty' : (isHod ? 'HOD' : (isAdmin ? 'Admin' : 'CR Desk'));
+    }
+    this.syncSidebarToView(this.activeView || 'dashboard');
 
     // Dashboard Welcome Banner Quick Actions per role
     const quickActions = document.getElementById('dashboard-quick-actions');
@@ -478,6 +500,7 @@ const app = {
     }
 
     this.activeView = viewId;
+    this.syncSidebarToView(viewId);
 
     document.querySelectorAll('.nav-item').forEach(item => {
       item.classList.toggle('active', item.getAttribute('data-view') === viewId);
@@ -493,35 +516,107 @@ const app = {
     }
 
     const titles = {
-      'dashboard': 'Dashboard Overview',
-      'courses': 'My Courses & Weekly Modules',
-      'classes': 'Slate Virtual Classroom & Online Classes',
-      'assignments': 'Assignments & Document AI Scanner',
-      'grades': 'Grades, Results & Feedback',
-      'attendance': 'Subject-Wise Attendance Tracker',
-      'timetable': 'Weekly Class Timetable',
-      'enrollment': 'Semester Course Enrollment (Spring 2027)',
-      'admit-cards': 'Examination Admit Cards (Midterm & Final)',
-      'transcript': 'Official Academic Transcript',
-      'fees': 'Fee Ledger & Challan Voucher',
+      'dashboard': 'Dashboard',
+      'courses': 'Courses & Modules',
+      'classes': 'Virtual Classroom',
+      'assignments': 'Assignments',
+      'grades': 'Grades',
+      'attendance': 'Attendance',
+      'timetable': 'Class Timetable',
+      'enrollment': 'Semester Enrollment',
+      'admit-cards': 'Admit Cards',
+      'transcript': 'Transcript',
+      'fees': 'Fee Ledger',
       'complaints': 'Complaint to HOD',
-      'faculty': 'Department Faculty Directory',
-      'announcements': 'Campus & Department Announcements',
-      'cr-desk': 'Class Representative (CR) Desk',
-      'teacher-classes': 'Virtual Classroom Management',
-      'teacher-grading': 'Student Submissions & AI Assessment',
-      'manage-crs': 'Section CR Governance',
-      'hod-overrides': 'HOD Examination Overrides & Roster',
+      'faculty': 'Faculty Directory',
+      'announcements': 'Announcements',
+      'cr-desk': 'CR Desk',
+      'teacher-classes': 'Host & Schedule Classes',
+      'teacher-grading': 'Submitted Assignments',
+      'manage-crs': 'Section CRs',
+      'hod-overrides': 'Admit Card Overrides',
       'hod-complaints': 'HOD Complaint Inbox',
-      'admin-enrollment': 'Enrollment & Course Catalog Management',
-      'admin-admit-control': 'Admit Card Issuance Governance',
-      'profile': 'My Institutional Profile'
+      'admin-enrollment': 'Enrollment & Courses',
+      'admin-admit-control': 'Admit Card Settings',
+      'profile': 'Profile'
     };
 
     document.getElementById('page-title').textContent = titles[viewId] || 'Slate';
 
     await this.loadView(viewId);
     lucide.createIcons();
+  },
+
+  getCategoryForView(viewId) {
+    const map = {
+      'dashboard': 'dashboard',
+      'timetable': 'dashboard',
+      'courses': 'courses',
+      'classes': 'courses',
+      'assignments': 'courses',
+      'grades': 'courses',
+      'attendance': 'attendance',
+      'enrollment': 'records',
+      'admit-cards': 'records',
+      'transcript': 'records',
+      'fees': 'records',
+      'announcements': 'campus',
+      'complaints': 'campus',
+      'faculty': 'campus',
+      'cr-desk': 'desk',
+      'teacher-classes': 'desk',
+      'teacher-grading': 'desk',
+      'manage-crs': 'desk',
+      'hod-overrides': 'desk',
+      'hod-complaints': 'desk',
+      'admin-enrollment': 'desk',
+      'admin-admit-control': 'desk',
+      'profile': 'profile'
+    };
+    return map[viewId] || 'dashboard';
+  },
+
+  syncSidebarToView(viewId) {
+    const cat = this.getCategoryForView(viewId);
+    const titleMap = {
+      'dashboard': 'Dashboard',
+      'courses': 'Courses',
+      'attendance': 'Attendance',
+      'records': 'Records',
+      'campus': 'Campus',
+      'desk': (this.currentUser?.role === 'teacher' ? 'Faculty Desk' : (this.currentUser?.role === 'hod' ? 'HOD Desk' : (this.currentUser?.role === 'admin' ? 'Admin Control' : 'CR Desk'))),
+      'profile': 'Profile'
+    };
+    const panelTitle = document.getElementById('sidebar-panel-title');
+    if (panelTitle) panelTitle.textContent = titleMap[cat] || 'Slate';
+
+    document.querySelectorAll('.rail-item[data-category]').forEach(btn => {
+      btn.classList.toggle('active', btn.getAttribute('data-category') === cat);
+    });
+    document.querySelectorAll('.sidebar-sub-group[data-category]').forEach(grp => {
+      grp.style.display = grp.getAttribute('data-category') === cat ? 'block' : 'none';
+    });
+  },
+
+  selectSidebarCategory(cat) {
+    this.syncSidebarToView(
+      Array.from(document.querySelectorAll(`.sidebar-sub-group[data-category="${cat}"] .nav-item`))
+        .find(el => el.style.display !== 'none' && (!el.parentElement || el.parentElement.style.display !== 'none'))
+        ?.getAttribute('data-view') || 'dashboard'
+    );
+    const subLinks = Array.from(document.querySelectorAll(`.sidebar-sub-group[data-category="${cat}"] .nav-item`));
+    const firstVisible = subLinks.find(el => {
+      if (el.style.display === 'none') return false;
+      let p = el.parentElement;
+      while (p && !p.classList.contains('sidebar-sub-group')) {
+        if (p.style.display === 'none') return false;
+        p = p.parentElement;
+      }
+      return true;
+    });
+    if (firstVisible) {
+      this.navigateTo(firstVisible.getAttribute('data-view'));
+    }
   },
 
   async loadView(viewId) {
@@ -603,9 +698,9 @@ const app = {
       const data = await res.json();
 
       const user = data.user;
-      document.getElementById('welcome-greeting').textContent = `Welcome to Slate, ${user.full_name}!`;
+      document.getElementById('welcome-greeting').textContent = user.full_name;
       document.getElementById('welcome-subtext').textContent = 
-        `${this.getRoleDisplayName(user)} • ${user.department} • Section ${user.section || 'General'}`;
+        `${this.getRoleDisplayName(user)} · ${user.department}${user.section ? ' · Section ' + user.section : ''}`;
 
       // Stat cards (interactive navigation)
       const statContainer = document.getElementById('dashboard-stat-cards');
@@ -710,7 +805,10 @@ const app = {
       if (liveClass) {
         banner.style.display = 'block';
         if (navIndicator) navIndicator.style.display = 'inline-flex';
-        document.getElementById('live-banner-title').textContent = `${liveClass.course_code}: ${liveClass.title}`;
+        const titleText = liveClass.title.startsWith(liveClass.course_code)
+          ? liveClass.title
+          : `${liveClass.course_code}: ${liveClass.title}`;
+        document.getElementById('live-banner-title').textContent = titleText;
         document.getElementById('live-banner-desc').textContent = `Hosted by ${liveClass.teacher_name} • ${liveClass.participant_count || 1} participant(s) in session`;
         
         const btnText = document.getElementById('live-banner-btn-text');
@@ -1870,6 +1968,12 @@ const app = {
             : "View student subject attendance records (Read-Only; only HOD can edit uploaded attendance).");
 
         if (canMarkSession) {
+          const btnLedgerText = document.querySelector('#btn-att-tab-ledger span');
+          if (btnLedgerText) {
+            btnLedgerText.textContent = this.currentUser.role === 'hod'
+              ? 'Attendance Updating Section (HOD)'
+              : 'Uploaded Attendance (View)';
+          }
           await this.initAttendanceMarkSection();
           this.switchAttendanceTab(this.attendanceTab || 'mark');
         }
@@ -2025,17 +2129,39 @@ const app = {
 
   async loadAttendanceMarkRoster() {
     const courseId = document.getElementById('att-mark-course')?.value;
+    const sessionDate = document.getElementById('att-mark-date')?.value || new Date().toISOString().slice(0, 10);
     const container = document.getElementById('att-mark-roster-container');
+    const statusBadge = document.getElementById('att-mark-upload-status');
+    const uploadBtn = document.getElementById('btn-upload-class-attendance');
     if (!courseId || !container) return;
 
     try {
-      const res = await fetch(`/api/attendance/roster/${courseId}`);
+      const res = await fetch(`/api/attendance/roster/${courseId}?session_date=${encodeURIComponent(sessionDate)}`);
       if (!res.ok) {
         container.innerHTML = `<p class="text-secondary" style="font-size: 13px;">Unable to load course roster.</p>`;
         return;
       }
       const data = await res.json();
       this.attMarkRoster = data.students || [];
+      const alreadyUploaded = Boolean(data.already_uploaded);
+      const isTeacher = this.currentUser && this.currentUser.role === 'teacher';
+
+      if (statusBadge) {
+        if (alreadyUploaded) {
+          statusBadge.className = 'badge badge-warning';
+          statusBadge.textContent = isTeacher
+            ? `Already Uploaded for ${sessionDate} (HOD Updating Only)`
+            : `Uploaded for ${sessionDate} (HOD Can Update)`;
+        } else {
+          statusBadge.className = 'badge badge-success';
+          statusBadge.textContent = `Not Yet Uploaded for ${sessionDate}`;
+        }
+      }
+      if (uploadBtn) {
+        const lockedForTeacher = alreadyUploaded && isTeacher;
+        uploadBtn.disabled = lockedForTeacher;
+        uploadBtn.title = lockedForTeacher ? 'Already uploaded for this date. Only HOD can update uploaded attendance.' : '';
+      }
       const topicEl = document.getElementById('att-mark-topic');
       if (topicEl && !topicEl.value) {
         topicEl.placeholder = `e.g. Lecture #${data.next_session_number}: Course Topic`;
@@ -2664,16 +2790,23 @@ const app = {
                   <span style="font-size: 11.5px; color: var(--accent); font-weight: 600;">Open Module &rarr;</span>
                 </div>
                 <p style="font-size: 12px; color: var(--secondary); margin-bottom: 8px;">${m.description || ''}</p>
-                <div style="display: flex; flex-wrap: wrap; gap: 8px;">
+                <div style="display: flex; flex-direction: column; gap: 6px;">
                   ${m.resources && m.resources.map((res, idx) => `
-                    <div style="display: inline-flex; align-items: center; gap: 2px;">
-                      <button type="button" class="resource-chip-btn" onclick="event.stopPropagation(); app.openModuleResource(${c.id}, ${m.id}, ${idx})">
-                        <i data-lucide="${res.type === 'video' ? 'video' : (res.type === 'code' ? 'code-2' : (res.type === 'quiz' ? 'help-circle' : (res.type === 'link' ? 'external-link' : 'file-text')))}" style="width: 13px; height: 13px; color: var(--accent);"></i>
-                        <span>${this.escapeHtml(res.title)}</span>
-                      </button>
-                      <button type="button" class="resource-chip-btn" title="Download ${this.escapeHtml(res.file || res.title)}" style="padding: 5px 8px;" onclick="event.stopPropagation(); app.downloadModuleResource(${m.id}, ${idx}, '${this.escapeHtml(res.file || '')}')">
-                        <i data-lucide="download" style="width: 13px; height: 13px; color: var(--primary);"></i>
-                      </button>
+                    <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 10px; background: #F8FAFC; border: 1px solid var(--border-color); border-radius: 6px; flex-wrap: wrap;" onclick="event.stopPropagation(); app.openModuleResource(${c.id}, ${m.id}, ${idx})">
+                      <div style="display: flex; align-items: center; gap: 8px; flex: 1; min-width: 200px; cursor: pointer;">
+                        <i data-lucide="${res.type === 'video' ? 'video' : (res.type === 'code' ? 'code-2' : (res.type === 'quiz' ? 'help-circle' : (res.type === 'link' ? 'external-link' : 'file-text')))}" style="width: 15px; height: 15px; color: var(--accent); flex-shrink: 0;"></i>
+                        <span style="font-size: 12.5px; font-weight: 500; color: var(--text-main);">${this.escapeHtml(res.title)}</span>
+                        ${res.size ? `<span class="text-caption" style="font-size: 11px;">(${this.escapeHtml(res.size)})</span>` : ''}
+                      </div>
+                      <div style="display: flex; align-items: center; gap: 6px; flex-shrink: 0;">
+                        <button type="button" class="btn btn-secondary" style="padding: 4px 10px; font-size: 11.5px;" onclick="event.stopPropagation(); app.openModuleResource(${c.id}, ${m.id}, ${idx})">
+                          <span>Open</span>
+                        </button>
+                        <button type="button" class="btn btn-primary" title="Download ${this.escapeHtml(res.file || res.title)}" style="padding: 4px 10px; font-size: 11.5px;" onclick="event.stopPropagation(); app.downloadModuleResource(${m.id}, ${idx}, '${this.escapeHtml(res.file || '')}')">
+                          <i data-lucide="download" style="width: 12px; height: 12px;"></i>
+                          <span>Download</span>
+                        </button>
+                      </div>
                     </div>
                   `).join('')}
                 </div>
@@ -3760,27 +3893,22 @@ const app = {
     if (window.lucide) lucide.createIcons();
   },
 
-  async downloadModuleResource(moduleId, resIndex, suggestedFileName = '') {
+  downloadModuleResource(moduleId, resIndex, suggestedFileName = '') {
     try {
-      const res = await fetch(`/api/modules/${moduleId}/resource/${resIndex}/download`);
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        this.showToast(err.detail || "Failed to download module document.", 'error');
-        return;
-      }
-      const disp = res.headers.get('content-disposition') || '';
-      const match = disp.match(/filename="?([^"]+)"?/i);
-      const filename = (match && match[1]) || suggestedFileName || `module_${moduleId}_resource_${resIndex}`;
-      const blob = await res.blob();
-      const url = window.URL.createObjectURL(blob);
+      const token = localStorage.getItem('slate_token') || '';
+      const q = token ? `?token=${encodeURIComponent(token)}` : '';
+      const url = `/api/modules/${moduleId}/resource/${resIndex}/download${q}`;
       const a = document.createElement('a');
       a.href = url;
-      a.download = filename;
+      if (suggestedFileName && !suggestedFileName.startsWith('http')) {
+        a.setAttribute('download', suggestedFileName);
+      } else {
+        a.setAttribute('download', `module_${moduleId}_resource_${resIndex}`);
+      }
       document.body.appendChild(a);
       a.click();
       a.remove();
-      window.URL.revokeObjectURL(url);
-      this.showToast(`Downloaded ${filename}`, 'success');
+      this.showToast(`Downloading ${suggestedFileName || 'module document'}...`, 'success');
     } catch (err) {
       this.showToast("Failed to download document.", 'error');
     }
