@@ -10,10 +10,17 @@ Preserves existing functionality and adds:
 import sqlite3
 import json
 import os
+import shutil
 import hashlib
 from datetime import datetime, timedelta
 
-DB_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lms.db")
+BUNDLED_DB_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lms.db")
+if os.environ.get("VERCEL"):
+    DB_FILE = "/tmp/lms.db"
+    if not os.path.exists(DB_FILE) and os.path.exists(BUNDLED_DB_FILE):
+        shutil.copy2(BUNDLED_DB_FILE, DB_FILE)
+else:
+    DB_FILE = BUNDLED_DB_FILE
 
 def get_db():
     conn = sqlite3.connect(DB_FILE)
