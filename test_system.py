@@ -741,7 +741,16 @@ def run_tests():
     assert "attendance-mark-section" in html_check
     assert "submitMarkedAttendance" in js_check
     assert "downloadModuleResource" in js_check
-    print("    Verified Teacher/HOD session attendance marking & strict HOD-only editing.")
+    assert "renderModularAttendanceContent" in js_check
+
+    sess_list_res = client.get("/api/attendance/course/1/sessions", headers=asim_headers)
+    assert sess_list_res.status_code == 200 and len(sess_list_res.json()["sessions"]) > 0
+    first_date = sess_list_res.json()["sessions"][0]["session_date"]
+    sess_logs_t = client.get(f"/api/attendance/course/1/session-logs?session_date={first_date}", headers=asim_headers)
+    sess_logs_h = client.get(f"/api/attendance/course/1/session-logs?session_date={first_date}", headers=hod_headers)
+    assert sess_logs_t.status_code == 200 and sess_logs_t.json()["can_edit"] is False
+    assert sess_logs_h.status_code == 200 and sess_logs_h.json()["can_edit"] is True
+    print("    Verified Teacher/HOD session attendance marking, modular date view & strict HOD-only editing.")
 
     # Reset clean DB after test suite completes so app starts fresh for user
     database.init_db()

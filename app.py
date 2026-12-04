@@ -1398,6 +1398,78 @@ def get_subject_attendance(user: dict = Depends(get_current_user)):
     return rows
 
 
+@app.get("/api/attendance/course/{course_id}/sessions")
+def get_course_attendance_sessions(course_id: int, user: dict = Depends(require_role(["teacher", "hod", "admin"]))):
+    """Returns distinct uploaded attendance session dates for a course with summary counts."""
+    conn = database.get_db()
+    cursor = conn.cursor()
+    cursor.execute("""
+        SELECT c.id, c.code, c.title, c.section, c.teacher_id, u.full_name as teacher_name
+        FROM courses c
+        LEFT JOIN users u ON c.teacher_id = u.id
+        WHERE c.id = ?
+    """, (course_id,))
+    course = cursor.fetchone()
+    if not course:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Course not found.")
+    if user["role"] == "teacher" and course["teacher_id"] != user["id"]:
+        conn.close()
+        raise HTTPException(status_code=403, detail="You can only view attendance sessions for your assigned courses.")
+
+    cursor.execute("""
+        SELECT session_date,
+               MAX(session_number) as session_number,
+               MAX(topic) as topic,
+               MAX(mode) as mode,
+               SUM(CASE WHEN status = 'Present' THEN 1 ELSE 0 END) as present_count,
+               SUM(CASE WHEN status = 'Absent' THEN 1 ELSE 0 END) as absent_count,
+               SUM(CASE WHEN status = 'Late' THEN 1 ELSE 0 END) as late_count,
+               SUM(CASE WHEN status = 'Excused' THEN 1 ELSE 0 END) as excused_count,
+               COUNT(id) as total_count
+        FROM attendance_logs
+        WHERE course_id = ?
+        GROUP BY session_date
+        ORDER BY session_date DESC, MAX(session_number) DESC
+    """, (course_id,))
+    sessions = [dict(r) for r in cursor.fetchall()]
+    conn.close()
+    return {"course": dict(course), "sessions": sessions}
+
+
+@app.get("/api/attendance/course/{course_id}/session-logs")
+def get_course_session_logs(course_id: int, session_date: str, user: dict = Depends(require_role(["teacher", "hod", "admin"]))):
+    """Returns student-by-student attendance logs for a specific course and session date."""
+    conn = database.get_db()
+    cursor = conn.cursor()
+    cursor.execute("SELECT id, code, title, teacher_id FROM courses WHERE id = ?", (course_id,))
+    course = cursor.fetchone()
+    if not course:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Course not found.")
+    if user["role"] == "teacher" and course["teacher_id"] != user["id"]:
+        conn.close()
+        raise HTTPException(status_code=403, detail="You can only view attendance logs for your assigned courses.")
+
+    cursor.execute("""
+        SELECT al.id as log_id, al.enrollment_id, al.student_id, al.session_number,
+               al.session_date, al.topic, al.mode, al.status, al.remarks, al.marked_by,
+               u.full_name as student_name, u.identifier as roll_no
+        FROM attendance_logs al
+        JOIN users u ON al.student_id = u.id
+        WHERE al.course_id = ? AND al.session_date = ?
+        ORDER BY u.identifier ASC, u.full_name ASC
+    """, (course_id, session_date))
+    logs = [dict(r) for r in cursor.fetchall()]
+    conn.close()
+    return {
+        "course": dict(course),
+        "session_date": session_date,
+        "can_edit": (user["role"] == "hod"),
+        "logs": logs
+    }
+
+
 @app.get("/api/attendance/roster/{course_id}")
 def get_course_attendance_roster(course_id: int, session_date: Optional[str] = None, user: dict = Depends(require_role(["teacher", "hod"]))):
     """Returns enrolled student roster for a course so Teacher or HOD can mark a new attendance session."""

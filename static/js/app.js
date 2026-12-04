@@ -1978,33 +1978,54 @@ const app = {
           this.switchAttendanceTab(this.attendanceTab || 'mark');
         }
 
-        const uniqueCourses = Array.from(new Set(records.map(r => r.course_code)));
+        const courseMap = new Map();
+        records.forEach(r => {
+          if (!courseMap.has(r.course_id)) {
+            courseMap.set(r.course_id, {
+              course_id: r.course_id,
+              course_code: r.course_code,
+              course_title: r.course_title,
+              items: []
+            });
+          }
+          courseMap.get(r.course_id).items.push(r);
+        });
+        const courseList = Array.from(courseMap.values());
+        if (!this.selectedAttCourseId || !courseMap.has(this.selectedAttCourseId)) {
+          this.selectedAttCourseId = courseList.length > 0 ? courseList[0].course_id : null;
+        }
+        this.attLedgerViewMode = this.attLedgerViewMode || 'by-date';
+
         banner.innerHTML = `
-          <div class="card no-lift" style="padding: 14px 16px;">
-            <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px;">
+          <div class="card no-lift" style="padding: 16px;">
+            <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-bottom: 12px;">
               <div>
-                <label class="form-label" style="font-size: 11.5px;">Filter by Course</label>
-                <select id="att-filter-course" class="form-select" onchange="app.renderAdminAttendanceTable()">
-                  <option value="all">All Subjects (${uniqueCourses.length})</option>
-                  ${uniqueCourses.map(code => `<option value="${code}">${code}</option>`).join('')}
-                </select>
+                <div class="text-caption" style="text-transform: uppercase; letter-spacing: 0.04em;">Step 1 · Select Course</div>
+                <div style="font-size: 13px; color: var(--secondary);">View one course at a time by session date or student summary.</div>
               </div>
-              <div>
-                <label class="form-label" style="font-size: 11.5px;">Eligibility Status</label>
-                <select id="att-filter-status" class="form-select" onchange="app.renderAdminAttendanceTable()">
-                  <option value="all">All Students</option>
-                  <option value="short">Short Attendance (&lt; 75%)</option>
-                  <option value="eligible">Eligible (&ge; 75%)</option>
-                </select>
+              <div style="display: flex; gap: 6px;">
+                <button type="button" id="btn-att-view-bydate" class="btn ${this.attLedgerViewMode === 'by-date' ? 'btn-primary' : 'btn-secondary'}" style="padding: 6px 12px; font-size: 12px;" onclick="app.setAttLedgerViewMode('by-date')">
+                  By Session Date
+                </button>
+                <button type="button" id="btn-att-view-summary" class="btn ${this.attLedgerViewMode === 'summary' ? 'btn-primary' : 'btn-secondary'}" style="padding: 6px 12px; font-size: 12px;" onclick="app.setAttLedgerViewMode('summary')">
+                  Student Summary
+                </button>
               </div>
-              <div>
-                <label class="form-label" style="font-size: 11.5px;">Search Student / Roll No</label>
-                <input type="text" id="att-filter-search" class="form-input" placeholder="e.g. Bilal or FA22..." oninput="app.renderAdminAttendanceTable()">
-              </div>
+            </div>
+            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+              ${courseList.map(c => {
+                const avg = Math.round(c.items.reduce((acc, x) => acc + (x.attendance_pct || 0), 0) / Math.max(1, c.items.length));
+                const active = c.course_id === this.selectedAttCourseId;
+                return `
+                  <button type="button" class="btn ${active ? 'btn-primary' : 'btn-secondary'}" style="padding: 8px 14px; font-size: 12.5px; text-align: left;" onclick="app.selectAttCourse(${c.course_id})">
+                    <span><strong>${this.escapeHtml(c.course_code)}</strong> · ${c.items.length} students (${avg}% avg)</span>
+                  </button>
+                `;
+              }).join('')}
             </div>
           </div>
         `;
-        this.renderAdminAttendanceTable();
+        await this.renderModularAttendanceContent();
       }
 
       lucide.createIcons();
@@ -2013,18 +2034,155 @@ const app = {
     }
   },
 
+  async selectAttCourse(courseId) {
+    this.selectedAttCourseId = courseId;
+    this.selectedAttSessionDate = null;
+    await this.loadAttendance();
+  },
+
+  async setAttLedgerViewMode(mode) {
+    this.attLedgerViewMode = mode;
+    await this.loadAttendance();
+  },
+
+  async renderModularAttendanceContent() {
+    const container = document.getElementById('attendance-subjects-container');
+    if (!container) return;
+    if (!this.selectedAttCourseId) {
+      container.innerHTML = `<div class="card"><p class="text-secondary" style="font-size: 13px;">No courses available.</p></div>`;
+      return;
+    }
+    if (this.attLedgerViewMode === 'summary') {
+      this.renderAdminAttendanceTable();
+      return;
+    }
+
+    try {
+      const sRes = await fetch(`/api/attendance/course/${this.selectedAttCourseId}/sessions`);
+      if (!sRes.ok) {
+        container.innerHTML = `<div class="card"><p class="text-secondary" style="font-size: 13px;">Unable to load course sessions.</p></div>`;
+        return;
+      }
+      const sData = await sRes.json();
+      const sessions = sData.sessions || [];
+      if (sessions.length === 0) {
+        container.innerHTML = `<div class="card"><p class="text-secondary" style="font-size: 13px;">No attendance sessions uploaded yet for ${this.escapeHtml(sData.course?.code || '')}.</p></div>`;
+        return;
+      }
+
+      if (!this.selectedAttSessionDate || !sessions.some(s => s.session_date === this.selectedAttSessionDate)) {
+        this.selectedAttSessionDate = sessions[0].session_date;
+      }
+
+      container.innerHTML = `
+        <div class="card no-lift" style="padding: 16px; margin-bottom: 16px;">
+          <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px;">
+            <div>
+              <div class="text-caption" style="text-transform: uppercase; letter-spacing: 0.04em;">Step 2 · Select Uploaded Session Date</div>
+              <h3 style="font-size: 15px; margin-top: 2px;">${this.escapeHtml(sData.course.code)} — ${this.escapeHtml(sData.course.title)}</h3>
+            </div>
+            <div style="min-width: 300px; flex: 0 1 420px;">
+              <select id="att-ledger-session-select" class="form-select" onchange="app.loadSessionDateLogs(this.value)">
+                ${sessions.map(s => `
+                  <option value="${this.escapeHtml(s.session_date)}" ${s.session_date === this.selectedAttSessionDate ? 'selected' : ''}>
+                    ${this.escapeHtml(s.session_date)} · ${this.escapeHtml(s.topic || 'Lecture')} (${s.present_count}/${s.total_count} Present)
+                  </option>
+                `).join('')}
+              </select>
+            </div>
+          </div>
+        </div>
+        <div id="att-session-date-table-wrap"></div>
+      `;
+      await this.loadSessionDateLogs(this.selectedAttSessionDate);
+    } catch (err) {
+      container.innerHTML = `<div class="card"><p class="text-secondary" style="font-size: 13px;">Error loading course sessions.</p></div>`;
+    }
+  },
+
+  async loadSessionDateLogs(sessionDate) {
+    this.selectedAttSessionDate = sessionDate;
+    const wrap = document.getElementById('att-session-date-table-wrap');
+    if (!wrap || !this.selectedAttCourseId || !sessionDate) return;
+
+    try {
+      const res = await fetch(`/api/attendance/course/${this.selectedAttCourseId}/session-logs?session_date=${encodeURIComponent(sessionDate)}`);
+      if (!res.ok) {
+        wrap.innerHTML = `<div class="card"><p class="text-secondary">Unable to load logs for ${this.escapeHtml(sessionDate)}.</p></div>`;
+        return;
+      }
+      const data = await res.json();
+      const logs = data.logs || [];
+      const canEdit = Boolean(data.can_edit);
+
+      wrap.innerHTML = `
+        <div class="data-table-container">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Roll No</th>
+                <th>Student</th>
+                <th>Topic</th>
+                <th>Status</th>
+                <th>Remarks</th>
+                <th>Marked By</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${logs.length === 0 ? `<tr><td colspan="6" style="text-align:center;padding:18px;">No records for this date.</td></tr>` : logs.map(l => {
+                const badgeCls = l.status === 'Present' ? 'badge-success' : (l.status === 'Absent' ? 'badge-error' : (l.status === 'Late' ? 'badge-warning' : 'badge-accent'));
+                const statusCell = canEdit
+                  ? `<div style="display:flex;gap:4px;flex-wrap:wrap;">
+                      ${['Present', 'Absent', 'Late', 'Excused'].map(st => `
+                        <button type="button" class="status-pill-btn ${l.status === st ? 'active-' + st.toLowerCase() : ''}" onclick="app.updateSessionDateLog(${l.enrollment_id}, ${l.log_id}, '${st}')">${st}</button>
+                      `).join('')}
+                     </div>`
+                  : `<span class="badge ${badgeCls}">${this.escapeHtml(l.status)}</span>`;
+                return `
+                  <tr>
+                    <td><strong>${this.escapeHtml(l.roll_no)}</strong></td>
+                    <td>${this.escapeHtml(l.student_name)}</td>
+                    <td><span class="text-caption">${this.escapeHtml(l.topic || '-')}</span></td>
+                    <td>${statusCell}</td>
+                    <td><span class="text-caption">${this.escapeHtml(l.remarks || '-')}</span></td>
+                    <td><span class="text-caption">${this.escapeHtml(l.marked_by || '-')}</span></td>
+                  </tr>
+                `;
+              }).join('')}
+            </tbody>
+          </table>
+        </div>
+      `;
+    } catch (err) {
+      wrap.innerHTML = `<div class="card"><p class="text-secondary">Error loading session logs.</p></div>`;
+    }
+  },
+
+  async updateSessionDateLog(enrollmentId, logId, newStatus) {
+    try {
+      const res = await fetch(`/api/attendance/${enrollmentId}/logs`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ log_id: logId, status: newStatus })
+      });
+      const data = await res.json();
+      if (res.ok) {
+        this.showToast(data.message, 'success');
+        await this.loadSessionDateLogs(this.selectedAttSessionDate);
+      } else {
+        this.showToast(data.detail || "Only HOD can edit uploaded attendance.", 'error');
+      }
+    } catch (err) {
+      this.showToast("Failed to update attendance log.", 'error');
+    }
+  },
+
   renderAdminAttendanceTable() {
     const container = document.getElementById('attendance-subjects-container');
     if (!container) return;
-    const courseFilter = document.getElementById('att-filter-course')?.value || 'all';
-    const statusFilter = document.getElementById('att-filter-status')?.value || 'all';
-    const searchVal = (document.getElementById('att-filter-search')?.value || '').trim().toLowerCase();
 
     const filtered = (this.attendanceRecordsCache || []).filter(r => {
-      if (courseFilter !== 'all' && r.course_code !== courseFilter) return false;
-      if (statusFilter === 'short' && r.attendance_pct >= 75) return false;
-      if (statusFilter === 'eligible' && r.attendance_pct < 75) return false;
-      if (searchVal && !`${r.student_name} ${r.roll_no} ${r.course_code}`.toLowerCase().includes(searchVal)) return false;
+      if (this.selectedAttCourseId && r.course_id !== this.selectedAttCourseId) return false;
       return true;
     });
 
