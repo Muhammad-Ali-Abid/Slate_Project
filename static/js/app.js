@@ -212,26 +212,42 @@ const app = {
   switchGateMode(mode) {
     const isLogin = mode === 'login';
     const lf = document.getElementById('gate-login-form');
-    const sf = document.getElementById('gate-signup-form');
+    const ff = document.getElementById('gate-forgot-form');
     const tl = document.getElementById('gate-tab-login');
-    const ts = document.getElementById('gate-tab-signup');
+    const tf = document.getElementById('gate-tab-forgot');
     if (lf) lf.style.display = isLogin ? 'block' : 'none';
-    if (sf) sf.style.display = isLogin ? 'none' : 'block';
+    if (ff) ff.style.display = isLogin ? 'none' : 'block';
     if (tl) tl.className = isLogin ? 'btn btn-primary' : 'btn btn-secondary';
-    if (ts) ts.className = isLogin ? 'btn btn-secondary' : 'btn btn-primary';
+    if (tf) tf.className = isLogin ? 'btn btn-secondary' : 'btn btn-primary';
+    if (window.lucide) lucide.createIcons();
+  },
+
+  togglePasswordVisibility(inputId, btnEl) {
+    const input = document.getElementById(inputId);
+    if (!input) return;
+    const isHidden = input.type === 'password';
+    input.type = isHidden ? 'text' : 'password';
+    if (btnEl) {
+      btnEl.innerHTML = `<i data-lucide="${isHidden ? 'eye-off' : 'eye'}" style="width: 16px; height: 16px;"></i>`;
+      if (window.lucide) lucide.createIcons();
+    }
   },
 
   async handleGateLogin(e) {
     e.preventDefault();
     const identifier = document.getElementById('gate-login-identifier').value.trim();
     const password = document.getElementById('gate-login-password').value;
+    const btn = document.getElementById('btn-gate-login-submit');
+    if (btn) btn.disabled = true;
     try {
       const res = await fetch('/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ identifier, password })
       });
-      const data = await res.json();
+      const rawText = await res.text();
+      let data = {};
+      try { data = JSON.parse(rawText); } catch {}
       if (res.ok) {
         if (data.token) localStorage.setItem('slate_token', data.token);
         this.clientCacheClear();
@@ -240,43 +256,70 @@ const app = {
         this.updateUserUI();
         await this.loadEnrollmentStatusBadge();
         await this.navigateTo('dashboard');
-        this.showToast(data.message, 'success');
+        this.showToast(data.message || 'Signed in successfully.', 'success');
       } else {
-        this.showToast(data.detail || 'Invalid username or password', 'error');
+        this.showToast(data.detail || `Login error (HTTP ${res.status})`, 'error');
       }
     } catch (err) {
-      this.showToast('Login failed', 'error');
+      this.showToast(`Network error: ${err?.message || 'Unable to reach server'}`, 'error');
+    } finally {
+      if (btn) btn.disabled = false;
     }
   },
 
-  async handleGateSignup(e) {
+  async handleForgotPasswordRequest(e) {
     e.preventDefault();
-    const full_name = document.getElementById('gate-signup-name').value.trim();
-    const identifier = document.getElementById('gate-signup-ident').value.trim();
-    const role = document.getElementById('gate-signup-role').value;
-    const email = document.getElementById('gate-signup-email').value.trim();
-    const password = document.getElementById('gate-signup-password').value;
+    const identifier_or_email = document.getElementById('gate-forgot-ident').value.trim();
+    const notice = document.getElementById('gate-forgot-notice');
+    const resetForm = document.getElementById('gate-forgot-reset-form');
     try {
-      const res = await fetch('/api/auth/signup', {
+      const res = await fetch('/api/auth/forgot-password', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ full_name, identifier, role, email, password })
+        body: JSON.stringify({ identifier_or_email })
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (res.ok) {
-        if (data.token) localStorage.setItem('slate_token', data.token);
-        this.clientCacheClear();
-        this.currentUser = data.user;
-        this.hideAuthGate();
-        this.updateUserUI();
-        await this.loadEnrollmentStatusBadge();
-        await this.navigateTo('dashboard');
-        this.showToast(data.message, 'success');
+        if (notice) {
+          notice.style.display = 'block';
+          notice.textContent = data.message;
+        }
+        if (resetForm) resetForm.style.display = 'block';
+        this.showToast('Recovery code generated.', 'success');
       } else {
-        this.showToast(data.detail || 'Signup failed', 'error');
+        this.showToast(data.detail || 'Account not found.', 'error');
       }
-    } catch (err) {
-      this.showToast('Signup failed', 'error');
+    } catch {
+      this.showToast('Unable to send recovery code.', 'error');
+    }
+  },
+
+  async handleResetPassword(e) {
+    e.preventDefault();
+    const identifier_or_email = document.getElementById('gate-forgot-ident').value.trim();
+    const code = document.getElementById('gate-forgot-code').value.trim();
+    const new_password = document.getElementById('gate-forgot-new-password').value;
+    try {
+      const res = await fetch('/api/auth/reset-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ identifier_or_email, code, new_password })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        this.showToast(data.message, 'success');
+        document.getElementById('gate-forgot-request-form')?.reset();
+        document.getElementById('gate-forgot-reset-form')?.reset();
+        const notice = document.getElementById('gate-forgot-notice');
+        const rf = document.getElementById('gate-forgot-reset-form');
+        if (notice) notice.style.display = 'none';
+        if (rf) rf.style.display = 'none';
+        this.switchGateMode('login');
+      } else {
+        this.showToast(data.detail || 'Invalid or expired code.', 'error');
+      }
+    } catch {
+      this.showToast('Password reset failed.', 'error');
     }
   },
 
@@ -715,6 +758,33 @@ const app = {
     }
   },
 
+  async handleAdminCreateUser(e) {
+    e.preventDefault();
+    const full_name = document.getElementById('admin-create-name').value.trim();
+    const identifier = document.getElementById('admin-create-ident').value.trim();
+    const email = document.getElementById('admin-create-email').value.trim();
+    const role = document.getElementById('admin-create-role').value;
+    const section = document.getElementById('admin-create-section').value.trim() || 'A';
+    const password = document.getElementById('admin-create-password').value;
+    try {
+      const res = await fetch('/api/admin/users', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ full_name, identifier, email, role, section, password })
+      });
+      const data = await res.json();
+      if (res.ok) {
+        this.showToast(data.message, 'success');
+        document.getElementById('admin-create-user-form').reset();
+        await this.loadAdminCredentials();
+      } else {
+        this.showToast(data.detail || 'Failed to create account.', 'error');
+      }
+    } catch {
+      this.showToast('Failed to create account.', 'error');
+    }
+  },
+
   async loadAdminCredentials() {
     const wrap = document.getElementById('admin-credentials-table-wrap');
     if (!wrap) return;
@@ -746,7 +816,14 @@ const app = {
                   <td><strong>${this.escapeHtml(u.full_name)}</strong><div class="text-caption">${this.escapeHtml(u.email)}</div></td>
                   <td><span class="badge badge-primary">${this.escapeHtml(u.role.toUpperCase())}</span></td>
                   <td><input type="text" id="cred-uname-${u.id}" class="form-input" style="padding:5px 8px;font-size:12.5px;min-width:120px;" value="${this.escapeHtml(u.identifier)}"></td>
-                  <td><input type="password" id="cred-pwd-${u.id}" class="form-input" style="padding:5px 8px;font-size:12.5px;min-width:130px;" placeholder="Leave blank to keep"></td>
+                  <td>
+                    <div style="position: relative; min-width: 145px;">
+                      <input type="password" id="cred-pwd-${u.id}" class="form-input" style="padding:5px 32px 5px 8px;font-size:12.5px;" placeholder="Leave blank to keep">
+                      <button type="button" onclick="app.togglePasswordVisibility('cred-pwd-${u.id}', this)" title="Show / Hide Password" style="position: absolute; right: 6px; top: 50%; transform: translateY(-50%); background: transparent; border: none; color: var(--text-secondary); cursor: pointer; padding: 2px; display: flex; align-items: center;">
+                        <i data-lucide="eye" style="width: 14px; height: 14px;"></i>
+                      </button>
+                    </div>
+                  </td>
                   <td>
                     <button type="button" class="btn btn-primary" style="padding:5px 12px;font-size:12px;" onclick="app.updateUserCredentials(${u.id})">Update</button>
                   </td>
@@ -756,6 +833,7 @@ const app = {
           </table>
         </div>
       `;
+      if (window.lucide) lucide.createIcons();
     } catch (err) {
       wrap.innerHTML = `<div class="card"><p class="text-secondary">Failed to load accounts.</p></div>`;
     }
@@ -2549,6 +2627,7 @@ const app = {
           </table>
         </div>
       `;
+      if (window.lucide) lucide.createIcons();
     } catch (err) {
       wrap.innerHTML = `<div class="card"><p class="text-secondary">Error loading session logs.</p></div>`;
     }
@@ -2761,6 +2840,7 @@ const app = {
           </table>
         </div>
       `;
+      if (window.lucide) lucide.createIcons();
     } catch (err) {
       container.innerHTML = `<p class="text-secondary" style="font-size: 13px;">Error loading roster.</p>`;
     }

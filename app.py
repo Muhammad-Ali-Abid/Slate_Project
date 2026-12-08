@@ -138,10 +138,19 @@ class SignupRequest(BaseModel):
     email: str
     password: str
     full_name: str
-    role: str = "student" # 'student', 'teacher'
-    department: str = "Computer Science & IT"
-    section: Optional[str] = "CS-5A"
-    phone: Optional[str] = None
+    role: str = "student" # 'student', 'cr', 'teacher', 'hod', 'admin'
+    department: str = "Intelligent Systems"
+    section: Optional[str] = "A"
+    semester: Optional[int] = 5
+    phone: Optional[str] = ""
+
+class ForgotPasswordRequest(BaseModel):
+    identifier_or_email: str
+
+class ResetPasswordRequest(BaseModel):
+    identifier_or_email: str
+    code: str
+    new_password: str
 
 class UpdateCredentialsRequest(BaseModel):
     username: Optional[str] = None
@@ -331,55 +340,175 @@ def login(req: LoginRequest):
         "user": user_dict
     }
 
-@app.post("/api/auth/signup")
-def signup(req: SignupRequest):
+def _create_user_account(req: SignupRequest):
     conn = database.get_db()
     cursor = conn.cursor()
 
-    # Check if identifier or email already exists
-    cursor.execute("SELECT id FROM users WHERE LOWER(identifier) = ? OR LOWER(email) = ?", 
+    cursor.execute("SELECT id FROM users WHERE LOWER(identifier) = ? OR LOWER(email) = ?",
                    (req.identifier.lower().strip(), req.email.lower().strip()))
     if cursor.fetchone():
         conn.close()
-        raise HTTPException(status_code=400, detail="A user with this Roll Number / ID or Email already exists.")
+        raise HTTPException(status_code=400, detail="A user with this Username / SAP ID or Email already exists.")
 
     pwd_hash = hash_password(req.password)
-    role = req.role if req.role in ["student", "teacher"] else "student"
+    allowed_roles = {"student", "cr", "teacher", "hod", "admin"}
+    role = req.role.lower() if req.role.lower() in allowed_roles else "student"
+    is_cr = 1 if role == "cr" else 0
 
     cursor.execute("""
-        INSERT INTO users (identifier, email, password, password_hash, full_name, role, department, section, phone)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    """, (req.identifier.strip(), req.email.strip(), req.password, pwd_hash, req.full_name.strip(), role, req.department, req.section, req.phone))
-
+        INSERT INTO users (identifier, email, password, password_hash, full_name, role, is_cr, department, section, semester, phone)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """, (
+        req.identifier.strip(), req.email.strip(), req.password, pwd_hash,
+        req.full_name.strip(), role, is_cr, req.department or "Intelligent Systems",
+        req.section or "A", req.semester or 5, req.phone or ""
+    ))
     new_id = cursor.lastrowid
 
-    # Create active session token
-    token = str(uuid.uuid4())
-    expires = (datetime.now() + timedelta(days=7)).strftime("%Y-%m-%d %H:%M:%S")
-    cursor.execute("INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)", (token, new_id, expires))
-
-    # If student, create default fee and transcript entry
-    if role == "student":
+    if role in ("student", "cr"):
         cursor.execute("""
             INSERT INTO fee_records (student_id, semester_label, challan_no, amount_pkr, due_date, status)
             VALUES (?, 'Fall 2026', ?, 85000, '2026-11-28', 'Paid')
         """, (new_id, f"CH-2026-F-{new_id:04d}"))
 
     conn.commit()
-
     cursor.execute("SELECT * FROM users WHERE id = ?", (new_id,))
-    user = cursor.fetchone()
+    created = dict(cursor.fetchone())
     conn.close()
-
-    user_dict = dict(user)
-    cache_storage.cache_set(f"session:{token}", user_dict, ttl=3600)
-
     return {
         "success": True,
-        "token": token,
-        "message": f"Account created successfully! Welcome to Slate, {req.full_name}.",
-        "user": user_dict
+        "message": f"Account created for {created['full_name']} ({created['identifier']}).",
+        "user": created
     }
+
+
+@app.post("/api/auth/signup")
+def signup(req: SignupRequest, user: dict = Depends(require_role(["admin", "hod"]))):
+    """Restricted strictly to Admin and HOD: public self-signup is disabled."""
+    return _create_user_account(req)
+
+
+@app.post("/api/admin/users")
+def admin_create_user(req: SignupRequest, user: dict = Depends(require_role(["admin", "hod"]))):
+    """Restricted strictly to Admin and HOD: creates a new user account."""
+    return _create_user_account(req)
+
+
+def _mask_email(email: str) -> str:
+    if "@" not in email:
+        return "***"
+    local, domain = email.split("@", 1)
+    prefix = local[:2] if len(local) >= 2 else local[:1]
+    return f"{prefix}***@{domain}"
+
+
+@app.post("/api/auth/forgot-password")
+def forgot_password(req: ForgotPasswordRequest):
+    """Generates a 6-digit email recovery code stored in Neon + Redis (sends SMTP email if configured)."""
+    ident = req.identifier_or_email.strip().lower()
+    if not ident:
+        raise HTTPException(status_code=400, detail="Please enter your email, username, or SAP ID.")
+
+    conn = database.get_db()
+    cursor = conn.cursor()
+    cursor.execute("SELECT id, identifier, email, full_name FROM users WHERE LOWER(identifier) = ? OR LOWER(email) = ?", (ident, ident))
+    user = cursor.fetchone()
+    if not user:
+        conn.close()
+        raise HTTPException(status_code=404, detail="No account found matching that email or username.")
+
+    import random, smtplib
+    from email.message import EmailMessage
+
+    code = f"{random.randint(100000, 999999)}"
+    expires = (datetime.now() + timedelta(minutes=15)).strftime("%Y-%m-%d %H:%M:%S")
+    cursor.execute("UPDATE password_resets SET used = 1 WHERE user_id = ? AND used = 0", (user["id"],))
+    cursor.execute("""
+        INSERT INTO password_resets (user_id, email, code, expires_at, used)
+        VALUES (?, ?, ?, ?, 0)
+    """, (user["id"], user["email"], code, expires))
+    conn.commit()
+    conn.close()
+
+    cache_storage.cache_set(f"pwd_reset:{user['id']}", {"code": code, "email": user["email"]}, ttl=900)
+
+    email_sent = False
+    smtp_host = os.environ.get("SMTP_HOST")
+    smtp_user = os.environ.get("SMTP_USER")
+    smtp_pass = os.environ.get("SMTP_PASS")
+    if smtp_host and smtp_user and smtp_pass:
+        try:
+            msg = EmailMessage()
+            msg["Subject"] = "Slate Password Recovery Code"
+            msg["From"] = os.environ.get("SMTP_FROM", smtp_user)
+            msg["To"] = user["email"]
+            msg.set_content(f"Hello {user['full_name']},\n\nYour Slate password reset code is: {code}\nIt expires in 15 minutes.")
+            port = int(os.environ.get("SMTP_PORT", "587"))
+            with smtplib.SMTP(smtp_host, port, timeout=8) as s:
+                s.starttls()
+                s.login(smtp_user, smtp_pass)
+                s.send_message(msg)
+            email_sent = True
+        except Exception:
+            email_sent = False
+
+    resp = {
+        "success": True,
+        "masked_email": _mask_email(user["email"]),
+        "email_sent": email_sent,
+        "message": f"Verification code sent to {_mask_email(user['email'])}. Valid for 15 minutes."
+    }
+    if not email_sent:
+        resp["verification_code"] = code
+        resp["message"] = f"SMTP not configured — use recovery code {code} for {_mask_email(user['email'])} (valid 15 min)."
+    return resp
+
+
+@app.post("/api/auth/reset-password")
+def reset_password(req: ResetPasswordRequest):
+    """Verifies the 6-digit recovery code and updates the account password."""
+    ident = req.identifier_or_email.strip().lower()
+    code = req.code.strip()
+    new_pwd = req.new_password
+    if not ident or not code or len(new_pwd) < 3:
+        raise HTTPException(status_code=400, detail="Valid identifier, 6-digit code, and new password (min 3 chars) are required.")
+
+    conn = database.get_db()
+    cursor = conn.cursor()
+    cursor.execute("SELECT id, identifier, full_name FROM users WHERE LOWER(identifier) = ? OR LOWER(email) = ?", (ident, ident))
+    user = cursor.fetchone()
+    if not user:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Account not found.")
+
+    cached = cache_storage.cache_get(f"pwd_reset:{user['id']}")
+    valid = bool(cached and cached.get("code") == code)
+
+    if not valid:
+        cursor.execute("""
+            SELECT id FROM password_resets
+            WHERE user_id = ? AND code = ? AND used = 0 AND expires_at > CURRENT_TIMESTAMP
+            ORDER BY id DESC LIMIT 1
+        """, (user["id"], code))
+        row = cursor.fetchone()
+        if row:
+            valid = True
+
+    if not valid:
+        conn.close()
+        raise HTTPException(status_code=400, detail="Invalid or expired verification code.")
+
+    cursor.execute("UPDATE users SET password = ?, password_hash = ? WHERE id = ?", (new_pwd, hash_password(new_pwd), user["id"]))
+    cursor.execute("UPDATE password_resets SET used = 1 WHERE user_id = ?", (user["id"],))
+    cursor.execute("SELECT token FROM sessions WHERE user_id = ?", (user["id"],))
+    for s in cursor.fetchall():
+        cache_storage.cache_delete(f"session:{s['token']}")
+    cursor.execute("DELETE FROM sessions WHERE user_id = ?", (user["id"],))
+    conn.commit()
+    conn.close()
+    cache_storage.cache_delete(f"pwd_reset:{user['id']}")
+
+    return {"success": True, "message": "Password reset successfully. You can now sign in with your new password."}
 
 @app.post("/api/auth/logout")
 def logout(request: Request = None, authorization: Optional[str] = Header(None), user: dict = Depends(get_current_user)):

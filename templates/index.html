@@ -11,14 +11,14 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   
   <!-- Slate Design System CSS -->
-  <link rel="stylesheet" href="/static/css/styles.css?v=11">
+  <link rel="stylesheet" href="/static/css/styles.css?v=12">
   
   <!-- Lucide Icons -->
   <script src="https://unpkg.com/lucide@latest"></script>
 </head>
 <body>
 
-<!-- DEDICATED LOGIN & SIGNUP GATE (SHOWN WHEN UNAUTHENTICATED) -->
+<!-- DEDICATED LOGIN & PASSWORD RECOVERY GATE (SHOWN WHEN UNAUTHENTICATED) -->
 <div id="auth-gate" style="display: none; min-height: 100vh; background: #F1F5F9; align-items: center; justify-content: center; padding: 24px;">
   <div class="card" style="width: 100%; max-width: 440px; padding: 28px; box-shadow: 0 20px 35px -10px rgba(15,23,42,0.12);">
     <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 18px;">
@@ -31,7 +31,7 @@
 
     <div style="display: flex; gap: 8px; margin-bottom: 18px; border-bottom: 1px solid var(--border-color); padding-bottom: 10px;">
       <button type="button" id="gate-tab-login" class="btn btn-primary" style="flex: 1;" onclick="app.switchGateMode('login')">Sign In</button>
-      <button type="button" id="gate-tab-signup" class="btn btn-secondary" style="flex: 1;" onclick="app.switchGateMode('signup')">Create Account</button>
+      <button type="button" id="gate-tab-forgot" class="btn btn-secondary" style="flex: 1;" onclick="app.switchGateMode('forgot')">Forgot Password</button>
     </div>
 
     <form id="gate-login-form" onsubmit="app.handleGateLogin(event)">
@@ -40,40 +40,49 @@
         <input type="text" id="gate-login-identifier" class="form-input" placeholder="e.g. 70138121, amina, hod, admin1" required>
       </div>
       <div class="form-group">
-        <label class="form-label">Password</label>
-        <input type="password" id="gate-login-password" class="form-input" placeholder="Enter your password" required>
+        <div style="display: flex; justify-content: space-between; align-items: center;">
+          <label class="form-label" style="margin-bottom: 0;">Password</label>
+          <a href="#" onclick="app.switchGateMode('forgot'); return false;" style="font-size: 12px; color: var(--accent); text-decoration: none; font-weight: 500;">Forgot password?</a>
+        </div>
+        <div style="position: relative; margin-top: 6px;">
+          <input type="password" id="gate-login-password" class="form-input" style="padding-right: 40px;" placeholder="Enter your password" required>
+          <button type="button" onclick="app.togglePasswordVisibility('gate-login-password', this)" title="Show / Hide Password" style="position: absolute; right: 8px; top: 50%; transform: translateY(-50%); background: transparent; border: none; color: var(--text-secondary); cursor: pointer; padding: 4px; display: flex; align-items: center;">
+            <i data-lucide="eye" style="width: 16px; height: 16px;"></i>
+          </button>
+        </div>
       </div>
-      <button type="submit" class="btn btn-primary" style="width: 100%; justify-content: center; padding: 10px;">Sign In</button>
+      <button type="submit" id="btn-gate-login-submit" class="btn btn-primary" style="width: 100%; justify-content: center; padding: 10px;">Sign In</button>
+      <p class="text-caption" style="margin-top: 12px; text-align: center;">New accounts are created exclusively by Admin or HOD.</p>
     </form>
 
-    <form id="gate-signup-form" onsubmit="app.handleGateSignup(event)" style="display: none;">
-      <div class="form-group">
-        <label class="form-label">Full Name</label>
-        <input type="text" id="gate-signup-name" class="form-input" required>
-      </div>
-      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+    <div id="gate-forgot-form" style="display: none;">
+      <form id="gate-forgot-request-form" onsubmit="app.handleForgotPasswordRequest(event)">
         <div class="form-group">
-          <label class="form-label">SAP ID / Username</label>
-          <input type="text" id="gate-signup-ident" class="form-input" required>
+          <label class="form-label">Registered Email, Username, or SAP ID</label>
+          <input type="text" id="gate-forgot-ident" class="form-input" placeholder="Enter your email or username" required>
+        </div>
+        <button type="submit" class="btn btn-accent" style="width: 100%; justify-content: center; padding: 10px;">Send Recovery Code</button>
+      </form>
+
+      <div id="gate-forgot-notice" style="display: none; margin-top: 12px; padding: 10px 12px; border-radius: 6px; background: #EFF6FF; border: 1px solid #BFDBFE; font-size: 12.5px; color: #1E3A8A;"></div>
+
+      <form id="gate-forgot-reset-form" onsubmit="app.handleResetPassword(event)" style="display: none; margin-top: 14px;">
+        <div class="form-group">
+          <label class="form-label">6-Digit Verification Code</label>
+          <input type="text" id="gate-forgot-code" class="form-input" placeholder="e.g. 482910" required>
         </div>
         <div class="form-group">
-          <label class="form-label">Role</label>
-          <select id="gate-signup-role" class="form-select">
-            <option value="student">Student</option>
-            <option value="teacher">Teacher</option>
-          </select>
+          <label class="form-label">New Password</label>
+          <div style="position: relative;">
+            <input type="password" id="gate-forgot-new-password" class="form-input" style="padding-right: 40px;" placeholder="Enter new password" required>
+            <button type="button" onclick="app.togglePasswordVisibility('gate-forgot-new-password', this)" title="Show / Hide Password" style="position: absolute; right: 8px; top: 50%; transform: translateY(-50%); background: transparent; border: none; color: var(--text-secondary); cursor: pointer; padding: 4px; display: flex; align-items: center;">
+              <i data-lucide="eye" style="width: 16px; height: 16px;"></i>
+            </button>
+          </div>
         </div>
-      </div>
-      <div class="form-group">
-        <label class="form-label">Email</label>
-        <input type="email" id="gate-signup-email" class="form-input" required>
-      </div>
-      <div class="form-group">
-        <label class="form-label">Password</label>
-        <input type="password" id="gate-signup-password" class="form-input" required>
-      </div>
-      <button type="submit" class="btn btn-accent" style="width: 100%; justify-content: center; padding: 10px;">Create Account</button>
-    </form>
+        <button type="submit" class="btn btn-primary" style="width: 100%; justify-content: center; padding: 10px;">Reset Password</button>
+      </form>
+    </div>
   </div>
 </div>
 
@@ -903,15 +912,62 @@
         </div>
       </section>
 
-      <!-- VIEW: ACCOUNT CREDENTIALS MANAGEMENT (STRICTLY ADMIN & HOD ONLY) -->
+      <!-- VIEW: ACCOUNT CREDENTIALS & CREATION (STRICTLY ADMIN & HOD ONLY) -->
       <section id="view-admin-credentials" class="page-view" style="display: none;">
         <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 18px; flex-wrap: wrap; gap: 12px;">
           <div>
-            <h2>Account Credentials Management</h2>
-            <p class="text-secondary" style="font-size: 13px;">Restricted to Admin and HOD. Update usernames and passwords for any account.</p>
+            <h2>Account Credentials &amp; Creation</h2>
+            <p class="text-secondary" style="font-size: 13px;">Restricted to Admin and HOD. Create new accounts and update usernames or passwords.</p>
           </div>
           <span class="badge badge-monitor">Admin &amp; HOD Only</span>
         </div>
+
+        <div class="card no-lift" style="padding: 18px; margin-bottom: 18px;">
+          <h3 style="font-size: 15px; margin-bottom: 12px;">Create New Account</h3>
+          <form id="admin-create-user-form" onsubmit="app.handleAdminCreateUser(event)">
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin-bottom: 12px;">
+              <div>
+                <label class="form-label" style="font-size: 12px;">Full Name</label>
+                <input type="text" id="admin-create-name" class="form-input" required>
+              </div>
+              <div>
+                <label class="form-label" style="font-size: 12px;">Username / SAP ID</label>
+                <input type="text" id="admin-create-ident" class="form-input" required>
+              </div>
+              <div>
+                <label class="form-label" style="font-size: 12px;">Email</label>
+                <input type="email" id="admin-create-email" class="form-input" required>
+              </div>
+              <div>
+                <label class="form-label" style="font-size: 12px;">Role</label>
+                <select id="admin-create-role" class="form-select">
+                  <option value="student">Student</option>
+                  <option value="cr">Class Representative (CR)</option>
+                  <option value="teacher">Teacher</option>
+                  <option value="hod">HOD</option>
+                  <option value="admin">Admin</option>
+                </select>
+              </div>
+              <div>
+                <label class="form-label" style="font-size: 12px;">Section</label>
+                <input type="text" id="admin-create-section" class="form-input" value="A">
+              </div>
+              <div>
+                <label class="form-label" style="font-size: 12px;">Password</label>
+                <div style="position: relative;">
+                  <input type="password" id="admin-create-password" class="form-input" style="padding-right: 36px;" required>
+                  <button type="button" onclick="app.togglePasswordVisibility('admin-create-password', this)" title="Show / Hide Password" style="position: absolute; right: 6px; top: 50%; transform: translateY(-50%); background: transparent; border: none; color: var(--text-secondary); cursor: pointer; padding: 4px; display: flex; align-items: center;">
+                    <i data-lucide="eye" style="width: 15px; height: 15px;"></i>
+                  </button>
+                </div>
+              </div>
+            </div>
+            <div style="display: flex; justify-content: flex-end;">
+              <button type="submit" class="btn btn-accent">Create Account</button>
+            </div>
+          </form>
+        </div>
+
         <div class="card no-lift" style="padding: 14px 16px; margin-bottom: 16px;">
           <div style="display: grid; grid-template-columns: 1.5fr 1fr; gap: 12px;">
             <input type="text" id="cred-search-input" class="form-input" placeholder="Search by name, username, or email..." oninput="app.loadAdminCredentials()">
@@ -2097,7 +2153,7 @@
 <div id="toast-container"></div>
 
 <!-- Slate Core Application Logic -->
-<script src="/static/js/app.js?v=11"></script>
+<script src="/static/js/app.js?v=12"></script>
 
 </body>
 </html>

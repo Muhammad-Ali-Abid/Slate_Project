@@ -21,7 +21,7 @@ TABLES_WITH_SERIAL_ID = {
     "offered_courses", "student_course_enrollments", "admit_card_settings",
     "admit_card_overrides", "fee_records", "announcements", "complaints",
     "transcripts", "attendance_logs", "module_progress", "faculty_consultations",
-    "timetable_entries", "class_signals",
+    "timetable_entries", "class_signals", "password_resets",
 }
 
 
@@ -449,6 +449,16 @@ def create_schema(conn: PgConnectionWrapper):
         content_type TEXT NOT NULL,
         size_bytes INTEGER DEFAULT 0,
         data_b64 TEXT NOT NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS password_resets (
+        id SERIAL PRIMARY KEY,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        email TEXT NOT NULL,
+        code TEXT NOT NULL,
+        expires_at TIMESTAMP NOT NULL,
+        used INTEGER DEFAULT 0,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     );
     """)
