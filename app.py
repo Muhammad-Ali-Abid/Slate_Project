@@ -301,44 +301,68 @@ async def favicon():
 # -------------------------------------------------------------
 # 1. AUTHENTICATION & AUTHORIZATION ENDPOINTS
 # -------------------------------------------------------------
+@app.get("/api/health")
+def health_check():
+    """Diagnostic endpoint checking Neon PostgreSQL and Redis connectivity."""
+    db_ok = False
+    db_err = None
+    try:
+        conn = database.get_db()
+        cur = conn.cursor()
+        cur.execute("SELECT COUNT(*) as cnt FROM users")
+        cnt = cur.fetchone()["cnt"]
+        conn.close()
+        db_ok = True
+    except Exception as e:
+        cnt = 0
+        db_err = f"{type(e).__name__}: {e}"
+    redis_ok = bool(cache_storage.get_redis())
+    return {"db_ok": db_ok, "users_count": cnt, "db_err": db_err, "redis_ok": redis_ok}
+
+
 @app.post("/api/auth/login")
 def login(req: LoginRequest):
-    conn = database.get_db()
-    cursor = conn.cursor()
+    try:
+        conn = database.get_db()
+        cursor = conn.cursor()
 
-    req_ident = req.identifier.strip().lower()
-    hashed_input = hash_password(req.password)
+        req_ident = req.identifier.strip().lower()
+        hashed_input = hash_password(req.password)
 
-    cursor.execute("""
-        SELECT * FROM users 
-        WHERE (LOWER(identifier) = ? OR LOWER(email) = ?) 
-          AND (password = ? OR password_hash = ?)
-    """, (req_ident, req_ident, req.password, hashed_input))
-    user = cursor.fetchone()
+        cursor.execute("""
+            SELECT * FROM users 
+            WHERE (LOWER(identifier) = ? OR LOWER(email) = ?) 
+              AND (password = ? OR password_hash = ?)
+        """, (req_ident, req_ident, req.password, hashed_input))
+        user = cursor.fetchone()
 
-    if not user:
+        if not user:
+            conn.close()
+            raise HTTPException(status_code=401, detail="Invalid Username / SAP ID or Password")
+
+        # Generate session token
+        token = str(uuid.uuid4())
+        expires = (datetime.now() + timedelta(days=7)).strftime("%Y-%m-%d %H:%M:%S")
+        cursor.execute("""
+            INSERT INTO sessions (token, user_id, expires_at)
+            VALUES (?, ?, ?)
+        """, (token, user["id"], expires))
+        conn.commit()
         conn.close()
-        raise HTTPException(status_code=401, detail="Invalid Roll Number / Email or Password")
 
-    # Generate session token
-    token = str(uuid.uuid4())
-    expires = (datetime.now() + timedelta(days=7)).strftime("%Y-%m-%d %H:%M:%S")
-    cursor.execute("""
-        INSERT INTO sessions (token, user_id, expires_at)
-        VALUES (?, ?, ?)
-    """, (token, user["id"], expires))
-    conn.commit()
-    conn.close()
+        user_dict = dict(user)
+        cache_storage.cache_set(f"session:{token}", user_dict, ttl=3600)
 
-    user_dict = dict(user)
-    cache_storage.cache_set(f"session:{token}", user_dict, ttl=3600)
-
-    return {
-        "success": True,
-        "token": token,
-        "message": f"Welcome back, {user['full_name']}!",
-        "user": user_dict
-    }
+        return {
+            "success": True,
+            "token": token,
+            "message": f"Welcome back, {user['full_name']}!",
+            "user": user_dict
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Login backend error: {type(e).__name__}: {e}")
 
 def _create_user_account(req: SignupRequest):
     conn = database.get_db()

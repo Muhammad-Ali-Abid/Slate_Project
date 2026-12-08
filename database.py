@@ -133,9 +133,16 @@ def _get_pool() -> ThreadedConnectionPool:
     global _pool
     if _pool is not None:
         return _pool
-    db_url = os.environ.get("DATABASE_URL") or os.environ.get("POSTGRES_URL")
+    db_url = (
+        os.environ.get("DATABASE_URL")
+        or os.environ.get("POSTGRES_URL")
+        or os.environ.get("POSTGRES_URL_NON_POOLING")
+        or os.environ.get("DATABASE_URL_UNPOOLED")
+        or os.environ.get("STORAGE_DATABASE_URL")
+        or os.environ.get("STORAGE_POSTGRES_URL")
+    )
     if not db_url:
-        raise RuntimeError("DATABASE_URL environment variable is not set.")
+        raise RuntimeError("No PostgreSQL connection string found in environment (DATABASE_URL / POSTGRES_URL).")
     _pool = ThreadedConnectionPool(minconn=1, maxconn=10, dsn=db_url)
     return _pool
 
