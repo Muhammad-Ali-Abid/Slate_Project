@@ -11,14 +11,73 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   
   <!-- Slate Design System CSS -->
-  <link rel="stylesheet" href="/static/css/styles.css?v=10">
+  <link rel="stylesheet" href="/static/css/styles.css?v=11">
   
   <!-- Lucide Icons -->
   <script src="https://unpkg.com/lucide@latest"></script>
 </head>
 <body>
 
-<div class="app-container">
+<!-- DEDICATED LOGIN & SIGNUP GATE (SHOWN WHEN UNAUTHENTICATED) -->
+<div id="auth-gate" style="display: none; min-height: 100vh; background: #F1F5F9; align-items: center; justify-content: center; padding: 24px;">
+  <div class="card" style="width: 100%; max-width: 440px; padding: 28px; box-shadow: 0 20px 35px -10px rgba(15,23,42,0.12);">
+    <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 18px;">
+      <div style="width: 34px; height: 34px; background: #1E293B; border-radius: 8px; display: flex; align-items: center; justify-content: center; color: #fff; font-weight: 700; font-size: 16px;">S</div>
+      <div>
+        <div style="font-weight: 700; font-size: 18px; color: #1E293B; line-height: 1.1;">Slate</div>
+        <div style="font-size: 12px; color: var(--text-secondary);">Department of Intelligent Systems</div>
+      </div>
+    </div>
+
+    <div style="display: flex; gap: 8px; margin-bottom: 18px; border-bottom: 1px solid var(--border-color); padding-bottom: 10px;">
+      <button type="button" id="gate-tab-login" class="btn btn-primary" style="flex: 1;" onclick="app.switchGateMode('login')">Sign In</button>
+      <button type="button" id="gate-tab-signup" class="btn btn-secondary" style="flex: 1;" onclick="app.switchGateMode('signup')">Create Account</button>
+    </div>
+
+    <form id="gate-login-form" onsubmit="app.handleGateLogin(event)">
+      <div class="form-group">
+        <label class="form-label">Username / SAP ID / Email</label>
+        <input type="text" id="gate-login-identifier" class="form-input" placeholder="e.g. 70138121, amina, hod, admin1" required>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Password</label>
+        <input type="password" id="gate-login-password" class="form-input" placeholder="Enter your password" required>
+      </div>
+      <button type="submit" class="btn btn-primary" style="width: 100%; justify-content: center; padding: 10px;">Sign In</button>
+    </form>
+
+    <form id="gate-signup-form" onsubmit="app.handleGateSignup(event)" style="display: none;">
+      <div class="form-group">
+        <label class="form-label">Full Name</label>
+        <input type="text" id="gate-signup-name" class="form-input" required>
+      </div>
+      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+        <div class="form-group">
+          <label class="form-label">SAP ID / Username</label>
+          <input type="text" id="gate-signup-ident" class="form-input" required>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Role</label>
+          <select id="gate-signup-role" class="form-select">
+            <option value="student">Student</option>
+            <option value="teacher">Teacher</option>
+          </select>
+        </div>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Email</label>
+        <input type="email" id="gate-signup-email" class="form-input" required>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Password</label>
+        <input type="password" id="gate-signup-password" class="form-input" required>
+      </div>
+      <button type="submit" class="btn btn-accent" style="width: 100%; justify-content: center; padding: 10px;">Create Account</button>
+    </form>
+  </div>
+</div>
+
+<div class="app-container" id="app-shell">
   
   <!-- DUAL-TIER SIDEBAR NAVIGATION -->
   <aside class="sidebar" id="sidebar">
@@ -212,6 +271,10 @@
               <i data-lucide="user-check"></i>
               <span>Section CRs</span>
             </a>
+            <a class="nav-item" data-view="admin-credentials">
+              <i data-lucide="key-round"></i>
+              <span>Account Credentials</span>
+            </a>
           </div>
 
           <div id="nav-admin-desk" style="display: none;">
@@ -227,6 +290,10 @@
             <a class="nav-item" data-view="manage-crs">
               <i data-lucide="user-check"></i>
               <span>Section CRs</span>
+            </a>
+            <a class="nav-item" data-view="admin-credentials">
+              <i data-lucide="key-round"></i>
+              <span>Account Credentials</span>
             </a>
           </div>
         </div>
@@ -258,26 +325,10 @@
         </div>
       </div>
 
-      <!-- Top Right Controls: Account Switcher, Role Badge, Notifications -->
-      <div style="display: flex; align-items: center; gap: 14px;">
-        
-        <div style="display: flex; align-items: center; gap: 8px; background: #F1F5F9; padding: 4px 10px; border-radius: 8px; border: 1px solid var(--border-color);">
-          <i data-lucide="user-cog" style="width: 15px; height: 15px; color: var(--secondary);"></i>
-          <span style="font-size: 12px; font-weight: 600; color: var(--secondary);">Account:</span>
-          <select id="role-switcher-select" class="form-select" style="padding: 3px 8px; font-size: 12px; border: none; background: transparent; cursor: pointer; font-weight: 600; color: var(--primary);">
-            <option value="student">Student (Bilal Ahmed - FA22-BCS-042)</option>
-            <option value="FA22-BCS-105">Student (Zubair Tariq - FA22-BCS-105)</option>
-            <option value="cr">Class Representative (Ayesha Malik - CR CS-5A)</option>
-            <option value="teacher">Professor (Dr. Asim Farooq - Faculty)</option>
-            <option value="hod">HOD (Dr. M. Haris - Head of Department)</option>
-            <option value="admin">Administrator (Registrar Office)</option>
-          </select>
-        </div>
-
-        <!-- Role Badge -->
+      <!-- Top Right Controls: Role Badge, Notifications -->
+      <div style="display: flex; align-items: center; gap: 12px;">
         <span id="top-role-badge" class="badge badge-accent">Student</span>
 
-        <!-- Notifications Trigger -->
         <button id="btn-notifications" class="btn btn-secondary" style="padding: 8px; border-radius: 50%;" title="Announcements" onclick="app.navigateTo('announcements')">
           <i data-lucide="bell" style="width: 16px; height: 16px;"></i>
         </button>
@@ -852,6 +903,31 @@
         </div>
       </section>
 
+      <!-- VIEW: ACCOUNT CREDENTIALS MANAGEMENT (STRICTLY ADMIN & HOD ONLY) -->
+      <section id="view-admin-credentials" class="page-view" style="display: none;">
+        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 18px; flex-wrap: wrap; gap: 12px;">
+          <div>
+            <h2>Account Credentials Management</h2>
+            <p class="text-secondary" style="font-size: 13px;">Restricted to Admin and HOD. Update usernames and passwords for any account.</p>
+          </div>
+          <span class="badge badge-monitor">Admin &amp; HOD Only</span>
+        </div>
+        <div class="card no-lift" style="padding: 14px 16px; margin-bottom: 16px;">
+          <div style="display: grid; grid-template-columns: 1.5fr 1fr; gap: 12px;">
+            <input type="text" id="cred-search-input" class="form-input" placeholder="Search by name, username, or email..." oninput="app.loadAdminCredentials()">
+            <select id="cred-role-filter" class="form-select" onchange="app.loadAdminCredentials()">
+              <option value="all">All Roles</option>
+              <option value="student">Students</option>
+              <option value="cr">Class Representatives</option>
+              <option value="teacher">Teachers</option>
+              <option value="hod">HOD</option>
+              <option value="admin">Admins</option>
+            </select>
+          </div>
+        </div>
+        <div id="admin-credentials-table-wrap"></div>
+      </section>
+
       <!-- VIEW: TIMETABLE -->
       <section id="view-timetable" class="page-view" style="display: none;">
         <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px; flex-wrap: wrap; gap: 10px;">
@@ -859,7 +935,11 @@
             <h2>Weekly Class Schedule &amp; Venues</h2>
             <p class="text-secondary" style="font-size: 13px;">Section CS-5A • Click any class slot for venue details, modules, or live links</p>
           </div>
-          <div style="display: flex; gap: 8px;" class="no-print">
+          <div style="display: flex; gap: 8px; flex-wrap: wrap;" class="no-print">
+            <button class="btn btn-accent" onclick="app.downloadTimetablePdf()">
+              <i data-lucide="download"></i>
+              <span>Download Timetable PDF</span>
+            </button>
             <button class="btn btn-secondary" onclick="app.openPrintWindow('timetable-schedule-container', 'Slate Weekly Class Timetable')">
               <i data-lucide="external-link"></i>
               <span>Open Schedule Window</span>
@@ -1186,13 +1266,12 @@
       
       <!-- Video / Whiteboard Screen -->
       <div class="classroom-viewport" style="border-right: 1px solid #334155; border-radius: 0;">
-        <div class="classroom-screen" id="classroom-screen-display">
-          <div style="text-align: center; padding: 20px;">
-            <div style="width: 72px; height: 72px; border-radius: 50%; background: #2563EB; display: flex; align-items: center; justify-content: center; margin: 0 auto 12px;">
-              <i data-lucide="video" style="width: 36px; height: 36px; color: white;"></i>
+        <div class="classroom-screen" id="classroom-screen-display" style="padding: 12px; display: flex; flex-direction: column; gap: 10px; overflow-y: auto;">
+          <div id="classroom-video-grid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; width: 100%; flex: 1; align-content: center;">
+            <div style="background: #1E293B; border-radius: 8px; padding: 24px; text-align: center; border: 1px solid #334155;">
+              <div id="classroom-stream-status" style="font-weight: 600; font-size: 15px; color: white;">Connecting live stream...</div>
+              <div id="classroom-host-label" style="font-size: 12px; color: #94A3B8; margin-top: 4px;">Waiting for camera / participants</div>
             </div>
-            <div id="classroom-stream-status" style="font-weight: 600; font-size: 16px;">Live Video Stream Active</div>
-            <div id="classroom-host-label" style="font-size: 12px; color: #94A3B8; margin-top: 4px;">Host: Dr. Asim Farooq (Presenting A* Heuristics)</div>
           </div>
         </div>
 
@@ -2018,7 +2097,7 @@
 <div id="toast-container"></div>
 
 <!-- Slate Core Application Logic -->
-<script src="/static/js/app.js?v=10"></script>
+<script src="/static/js/app.js?v=11"></script>
 
 </body>
 </html>

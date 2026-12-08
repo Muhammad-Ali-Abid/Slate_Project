@@ -48,6 +48,38 @@ const app = {
   },
 
   // -------------------------------------------------------------
+  // Client-Side Cache Helpers (localStorage with TTL)
+  // -------------------------------------------------------------
+  clientCacheGet(key, ttlMs = 120000) {
+    try {
+      const raw = localStorage.getItem(`slate_cache_${key}`);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (Date.now() - parsed.ts > ttlMs) {
+        localStorage.removeItem(`slate_cache_${key}`);
+        return null;
+      }
+      return parsed.data;
+    } catch {
+      return null;
+    }
+  },
+
+  clientCacheSet(key, data) {
+    try {
+      localStorage.setItem(`slate_cache_${key}`, JSON.stringify({ ts: Date.now(), data }));
+    } catch {}
+  },
+
+  clientCacheClear() {
+    try {
+      Object.keys(localStorage)
+        .filter(k => k.startsWith('slate_cache_'))
+        .forEach(k => localStorage.removeItem(k));
+    } catch {}
+  },
+
+  // -------------------------------------------------------------
   // Initialization
   // -------------------------------------------------------------
   async init() {
@@ -56,9 +88,11 @@ const app = {
       document.body.classList.add('sidebar-collapsed');
     }
     this.bindEvents();
-    await this.fetchCurrentUser();
-    await this.loadEnrollmentStatusBadge();
-    await this.loadView(this.activeView);
+    const ok = await this.fetchCurrentUser();
+    if (ok) {
+      await this.loadEnrollmentStatusBadge();
+      await this.loadView(this.activeView);
+    }
     if (window.lucide) lucide.createIcons();
   },
 
@@ -96,14 +130,6 @@ const app = {
         this.navigateTo(targetView);
       });
     });
-
-    // Persona Quick Switcher in Topbar
-    const roleSelect = document.getElementById('role-switcher-select');
-    if (roleSelect) {
-      roleSelect.addEventListener('change', async (e) => {
-        await this.switchPersona(e.target.value);
-      });
-    }
 
     // Drag and Drop for File Upload
     const dropzone = document.getElementById('file-dropzone');
@@ -166,22 +192,116 @@ const app = {
   },
 
   // -------------------------------------------------------------
-  // 1. AUTHENTICATION & PERSONA MANAGEMENT
+  // 1. REAL AUTHENTICATION & AUTHORIZATION
   // -------------------------------------------------------------
+  showAuthGate(mode = 'login') {
+    const gate = document.getElementById('auth-gate');
+    const shell = document.getElementById('app-shell');
+    if (shell) shell.style.display = 'none';
+    if (gate) gate.style.display = 'flex';
+    this.switchGateMode(mode);
+  },
+
+  hideAuthGate() {
+    const gate = document.getElementById('auth-gate');
+    const shell = document.getElementById('app-shell');
+    if (gate) gate.style.display = 'none';
+    if (shell) shell.style.display = 'flex';
+  },
+
+  switchGateMode(mode) {
+    const isLogin = mode === 'login';
+    const lf = document.getElementById('gate-login-form');
+    const sf = document.getElementById('gate-signup-form');
+    const tl = document.getElementById('gate-tab-login');
+    const ts = document.getElementById('gate-tab-signup');
+    if (lf) lf.style.display = isLogin ? 'block' : 'none';
+    if (sf) sf.style.display = isLogin ? 'none' : 'block';
+    if (tl) tl.className = isLogin ? 'btn btn-primary' : 'btn btn-secondary';
+    if (ts) ts.className = isLogin ? 'btn btn-secondary' : 'btn btn-primary';
+  },
+
+  async handleGateLogin(e) {
+    e.preventDefault();
+    const identifier = document.getElementById('gate-login-identifier').value.trim();
+    const password = document.getElementById('gate-login-password').value;
+    try {
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ identifier, password })
+      });
+      const data = await res.json();
+      if (res.ok) {
+        if (data.token) localStorage.setItem('slate_token', data.token);
+        this.clientCacheClear();
+        this.currentUser = data.user;
+        this.hideAuthGate();
+        this.updateUserUI();
+        await this.loadEnrollmentStatusBadge();
+        await this.navigateTo('dashboard');
+        this.showToast(data.message, 'success');
+      } else {
+        this.showToast(data.detail || 'Invalid username or password', 'error');
+      }
+    } catch (err) {
+      this.showToast('Login failed', 'error');
+    }
+  },
+
+  async handleGateSignup(e) {
+    e.preventDefault();
+    const full_name = document.getElementById('gate-signup-name').value.trim();
+    const identifier = document.getElementById('gate-signup-ident').value.trim();
+    const role = document.getElementById('gate-signup-role').value;
+    const email = document.getElementById('gate-signup-email').value.trim();
+    const password = document.getElementById('gate-signup-password').value;
+    try {
+      const res = await fetch('/api/auth/signup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ full_name, identifier, role, email, password })
+      });
+      const data = await res.json();
+      if (res.ok) {
+        if (data.token) localStorage.setItem('slate_token', data.token);
+        this.clientCacheClear();
+        this.currentUser = data.user;
+        this.hideAuthGate();
+        this.updateUserUI();
+        await this.loadEnrollmentStatusBadge();
+        await this.navigateTo('dashboard');
+        this.showToast(data.message, 'success');
+      } else {
+        this.showToast(data.detail || 'Signup failed', 'error');
+      }
+    } catch (err) {
+      this.showToast('Signup failed', 'error');
+    }
+  },
+
   async fetchCurrentUser() {
+    const token = localStorage.getItem('slate_token');
+    if (!token) {
+      this.currentUser = null;
+      this.showAuthGate('login');
+      return false;
+    }
     try {
       const res = await fetch('/api/auth/me');
       if (res.ok) {
         this.currentUser = await res.json();
+        this.hideAuthGate();
         this.updateUserUI();
-      } else if (res.status === 401) {
-        this.currentUser = null;
-        localStorage.removeItem('slate_token');
-        this.showAuthModal('login');
+        return true;
       }
     } catch (err) {
       console.error("Auth fetch error:", err);
     }
+    this.currentUser = null;
+    localStorage.removeItem('slate_token');
+    this.showAuthGate('login');
+    return false;
   },
 
   isRoleViewAllowed(viewId, user) {
@@ -192,6 +312,7 @@ const app = {
     }
     if (viewId === 'hod-complaints' || viewId === 'hod-overrides') return user.role === 'hod';
     if (viewId === 'admin-enrollment' || viewId === 'admin-admit-control') return user.role === 'admin';
+    if (viewId === 'admin-credentials') return ['admin', 'hod'].includes(user.role);
     if (viewId === 'teacher-classes') return ['teacher', 'admin'].includes(user.role);
     if (viewId === 'teacher-grading' || viewId === 'manage-crs') {
       return ['teacher', 'hod', 'admin'].includes(user.role);
@@ -201,34 +322,6 @@ const app = {
     return true;
   },
 
-  async switchPersona(roleOrId) {
-    try {
-      localStorage.removeItem('slate_token');
-      const res = await fetch('/api/auth/switch-role', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ role_or_id: roleOrId })
-      });
-      const data = await res.json();
-      if (res.ok) {
-        this.currentUser = data.switched_to;
-        this.courses = [];
-        this.assignments = [];
-        this.showToast(`Switched persona to: ${this.currentUser.full_name} (${this.getRoleDisplayName(this.currentUser)})`, 'success');
-        this.updateUserUI();
-        await this.loadEnrollmentStatusBadge();
-
-        if (!this.isRoleViewAllowed(this.activeView, this.currentUser)) {
-          await this.navigateTo('dashboard');
-        } else {
-          await this.loadView(this.activeView);
-        }
-      }
-    } catch (err) {
-      this.showToast("Failed to switch persona", "error");
-    }
-  },
-
   async handleLogout() {
     try {
       await fetch('/api/auth/logout', { method: 'POST' });
@@ -236,9 +329,10 @@ const app = {
       // Proceed with local sign-out
     }
     localStorage.removeItem('slate_token');
+    this.clientCacheClear();
     this.currentUser = null;
-    this.showToast("Logged out successfully. Sign in or select a persona to continue.", "primary");
-    this.showAuthModal('login');
+    this.showToast("Logged out successfully.", "primary");
+    this.showAuthGate('login');
   },
 
   getRoleDisplayName(user) {
@@ -538,6 +632,7 @@ const app = {
       'hod-complaints': 'HOD Complaint Inbox',
       'admin-enrollment': 'Enrollment & Courses',
       'admin-admit-control': 'Admit Card Settings',
+      'admin-credentials': 'Account Credentials',
       'profile': 'Profile'
     };
 
@@ -571,6 +666,7 @@ const app = {
       'hod-complaints': 'desk',
       'admin-enrollment': 'desk',
       'admin-admit-control': 'desk',
+      'admin-credentials': 'desk',
       'profile': 'profile'
     };
     return map[viewId] || 'dashboard';
@@ -619,6 +715,86 @@ const app = {
     }
   },
 
+  async loadAdminCredentials() {
+    const wrap = document.getElementById('admin-credentials-table-wrap');
+    if (!wrap) return;
+    const q = document.getElementById('cred-search-input')?.value || '';
+    const roleFilter = document.getElementById('cred-role-filter')?.value || 'all';
+    try {
+      const res = await fetch(`/api/admin/users?q=${encodeURIComponent(q)}&role_filter=${encodeURIComponent(roleFilter)}`);
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        wrap.innerHTML = `<div class="card"><p class="text-secondary">${this.escapeHtml(err.detail || 'Access restricted to Admin and HOD.')}</p></div>`;
+        return;
+      }
+      const users = await res.json();
+      wrap.innerHTML = `
+        <div class="data-table-container">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Role</th>
+                <th>Username</th>
+                <th>New Password</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${users.length === 0 ? `<tr><td colspan="5" style="text-align:center;padding:18px;">No matching accounts found.</td></tr>` : users.map(u => `
+                <tr>
+                  <td><strong>${this.escapeHtml(u.full_name)}</strong><div class="text-caption">${this.escapeHtml(u.email)}</div></td>
+                  <td><span class="badge badge-primary">${this.escapeHtml(u.role.toUpperCase())}</span></td>
+                  <td><input type="text" id="cred-uname-${u.id}" class="form-input" style="padding:5px 8px;font-size:12.5px;min-width:120px;" value="${this.escapeHtml(u.identifier)}"></td>
+                  <td><input type="password" id="cred-pwd-${u.id}" class="form-input" style="padding:5px 8px;font-size:12.5px;min-width:130px;" placeholder="Leave blank to keep"></td>
+                  <td>
+                    <button type="button" class="btn btn-primary" style="padding:5px 12px;font-size:12px;" onclick="app.updateUserCredentials(${u.id})">Update</button>
+                  </td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+      `;
+    } catch (err) {
+      wrap.innerHTML = `<div class="card"><p class="text-secondary">Failed to load accounts.</p></div>`;
+    }
+  },
+
+  async updateUserCredentials(userId) {
+    const username = document.getElementById(`cred-uname-${userId}`)?.value?.trim() || '';
+    const password = document.getElementById(`cred-pwd-${userId}`)?.value || '';
+    try {
+      const res = await fetch(`/api/admin/users/${userId}/credentials`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: username || null, password: password || null })
+      });
+      const data = await res.json();
+      if (res.ok) {
+        this.showToast(data.message, 'success');
+        const pwdEl = document.getElementById(`cred-pwd-${userId}`);
+        if (pwdEl) pwdEl.value = '';
+      } else {
+        this.showToast(data.detail || 'Update failed', 'error');
+      }
+    } catch {
+      this.showToast('Failed to update credentials', 'error');
+    }
+  },
+
+  downloadTimetablePdf() {
+    const token = localStorage.getItem('slate_token') || '';
+    const q = token ? `?token=${encodeURIComponent(token)}` : '';
+    const a = document.createElement('a');
+    a.href = `/api/timetable/pdf${q}`;
+    a.setAttribute('download', 'Time_Table_Fall_2026_V1.9.pdf');
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    this.showToast('Downloading Fall 2026 Timetable PDF...', 'success');
+  },
+
   async loadView(viewId) {
     switch (viewId) {
       case 'dashboard':
@@ -659,6 +835,9 @@ const app = {
         break;
       case 'admin-admit-control':
         await this.loadAdminAdmitControl();
+        break;
+      case 'admin-credentials':
+        await this.loadAdminCredentials();
         break;
       case 'transcript':
         await this.loadTranscript();
@@ -1121,15 +1300,170 @@ const app = {
       document.getElementById('modal-classroom').style.display = 'flex';
       this.showToast(joinData.message, joinData.is_monitor ? 'warning' : 'success');
 
-      // Start live participant & chat updates
+      // Start live participant, chat & WebRTC video signaling
+      this._peerConnections = {};
+      this._remoteStreams = {};
+      this._participantsMap = {};
+      this._lastSignalId = 0;
+      await this.startLocalMedia();
       await this.refreshClassroomRoomData();
       if (this.classPollInterval) clearInterval(this.classPollInterval);
+      if (this.signalPollInterval) clearInterval(this.signalPollInterval);
       this.classPollInterval = setInterval(() => this.refreshClassroomRoomData(), 3500);
+      this.signalPollInterval = setInterval(() => this.pollClassSignals(), 1200);
 
       lucide.createIcons();
     } catch (err) {
       this.showToast("Classroom connection failed", 'error');
     }
+  },
+
+  async startLocalMedia() {
+    this._localStream = null;
+    try {
+      if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+        this._localStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+      }
+    } catch {
+      try {
+        if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+          this._localStream = await navigator.mediaDevices.getUserMedia({ video: false, audio: true });
+        }
+      } catch {
+        this._localStream = null;
+      }
+    }
+    this.renderClassroomVideoGrid();
+  },
+
+  renderClassroomVideoGrid() {
+    const grid = document.getElementById('classroom-video-grid');
+    if (!grid) return;
+
+    const tiles = [];
+    const myName = this.currentUser ? `${this.currentUser.full_name} (You)` : 'You';
+    tiles.push({
+      id: 'local',
+      label: myName,
+      stream: this._localStream,
+      muted: true
+    });
+
+    Object.entries(this._remoteStreams || {}).forEach(([uid, stream]) => {
+      const p = (this._participantsMap || {})[uid];
+      tiles.push({
+        id: `remote-${uid}`,
+        label: p ? p.full_name : `Participant #${uid}`,
+        stream,
+        muted: false
+      });
+    });
+
+    const existingIds = new Set(tiles.map(t => t.id));
+    Array.from(grid.children).forEach(el => {
+      if (!existingIds.has(el.getAttribute('data-tile-id'))) el.remove();
+    });
+
+    tiles.forEach(t => {
+      let tile = grid.querySelector(`[data-tile-id="${t.id}"]`);
+      if (!tile) {
+        tile = document.createElement('div');
+        tile.setAttribute('data-tile-id', t.id);
+        tile.style.cssText = 'position:relative;background:#1E293B;border:1px solid #334155;border-radius:8px;overflow:hidden;min-height:190px;display:flex;align-items:center;justify-content:center;';
+        if (t.stream) {
+          const video = document.createElement('video');
+          video.autoplay = true;
+          video.playsInline = true;
+          video.muted = t.muted;
+          video.srcObject = t.stream;
+          video.style.cssText = 'width:100%;height:100%;object-fit:cover;max-height:320px;';
+          tile.appendChild(video);
+        } else {
+          const avatar = document.createElement('div');
+          avatar.style.cssText = 'text-align:center;color:#CBD5E1;padding:24px;';
+          avatar.innerHTML = `<div style="width:52px;height:52px;border-radius:50%;background:#2563EB;color:#fff;display:flex;align-items:center;justify-content:center;margin:0 auto 8px;font-weight:700;font-size:18px;">${this.escapeHtml(t.label[0] || 'U')}</div><div style="font-size:12px;color:#94A3B8;">Camera Off / Audio Ready</div>`;
+          tile.appendChild(avatar);
+        }
+        const badge = document.createElement('div');
+        badge.style.cssText = 'position:absolute;bottom:8px;left:8px;background:rgba(15,23,42,0.82);color:#fff;padding:3px 8px;border-radius:4px;font-size:11.5px;font-weight:500;';
+        badge.textContent = t.label;
+        tile.appendChild(badge);
+        grid.appendChild(tile);
+      } else {
+        const video = tile.querySelector('video');
+        if (video && t.stream && video.srcObject !== t.stream) {
+          video.srcObject = t.stream;
+        }
+      }
+    });
+  },
+
+  async sendClassSignal(toUserId, signalType, payloadObj) {
+    if (!this.activeClass) return;
+    try {
+      await fetch(`/api/classes/${this.activeClass.id}/signal`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ to_user_id: toUserId, signal_type: signalType, payload: JSON.stringify(payloadObj) })
+      });
+    } catch {}
+  },
+
+  async createPeerConnection(remoteUserId, initiator = false) {
+    if (this._peerConnections[remoteUserId]) return this._peerConnections[remoteUserId];
+    const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+    this._peerConnections[remoteUserId] = pc;
+
+    if (this._localStream) {
+      this._localStream.getTracks().forEach(track => pc.addTrack(track, this._localStream));
+    }
+
+    pc.ontrack = (event) => {
+      if (event.streams && event.streams[0]) {
+        this._remoteStreams[remoteUserId] = event.streams[0];
+        this.renderClassroomVideoGrid();
+      }
+    };
+
+    pc.onicecandidate = (event) => {
+      if (event.candidate) {
+        this.sendClassSignal(remoteUserId, 'ice-candidate', event.candidate);
+      }
+    };
+
+    if (initiator) {
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      await this.sendClassSignal(remoteUserId, 'offer', offer);
+    }
+    return pc;
+  },
+
+  async pollClassSignals() {
+    if (!this.activeClass) return;
+    try {
+      const res = await fetch(`/api/classes/${this.activeClass.id}/signals?since_id=${this._lastSignalId || 0}`);
+      if (!res.ok) return;
+      const signals = await res.json();
+      for (const sig of signals) {
+        this._lastSignalId = Math.max(this._lastSignalId || 0, sig.id);
+        const fromId = sig.from_user_id;
+        const data = JSON.parse(sig.payload);
+        if (sig.signal_type === 'offer') {
+          const pc = await this.createPeerConnection(fromId, false);
+          await pc.setRemoteDescription(new RTCSessionDescription(data));
+          const answer = await pc.createAnswer();
+          await pc.setLocalDescription(answer);
+          await this.sendClassSignal(fromId, 'answer', answer);
+        } else if (sig.signal_type === 'answer') {
+          const pc = this._peerConnections[fromId];
+          if (pc) await pc.setRemoteDescription(new RTCSessionDescription(data));
+        } else if (sig.signal_type === 'ice-candidate') {
+          const pc = this._peerConnections[fromId];
+          if (pc && data) await pc.addIceCandidate(new RTCIceCandidate(data)).catch(() => {});
+        }
+      }
+    } catch {}
   },
 
   async refreshClassroomRoomData() {
@@ -1149,6 +1483,17 @@ const app = {
       }
       const participants = await pRes.json();
       document.getElementById('classroom-participant-count').textContent = participants.length;
+      this._participantsMap = {};
+      participants.forEach(p => { this._participantsMap[p.user_id] = p; });
+
+      // Initiate WebRTC offers to newly joined peers with higher user_id (deterministic glare avoidance)
+      if (this.currentUser) {
+        for (const p of participants) {
+          if (p.user_id !== this.currentUser.id && this.currentUser.id < p.user_id && !this._peerConnections[p.user_id]) {
+            this.createPeerConnection(p.user_id, true).catch(() => {});
+          }
+        }
+      }
 
       const rosterContainer = document.getElementById('classroom-participants-pane');
       rosterContainer.innerHTML = participants.map(p => {
@@ -1222,6 +1567,9 @@ const app = {
     const btn = document.getElementById('btn-class-mic');
     btn.classList.toggle('active-off');
     const isMuted = btn.classList.contains('active-off');
+    if (this._localStream) {
+      this._localStream.getAudioTracks().forEach(t => { t.enabled = !isMuted; });
+    }
     this.showToast(isMuted ? "Microphone muted" : "Microphone unmuted", "primary");
   },
 
@@ -1229,14 +1577,50 @@ const app = {
     const btn = document.getElementById('btn-class-cam');
     btn.classList.toggle('active-off');
     const isOff = btn.classList.contains('active-off');
+    if (this._localStream) {
+      this._localStream.getVideoTracks().forEach(t => { t.enabled = !isOff; });
+    }
     this.showToast(isOff ? "Camera turned off" : "Camera turned on", "primary");
   },
 
-  toggleClassScreen() {
+  async toggleClassScreen() {
     const btn = document.getElementById('btn-class-screen');
-    btn.classList.toggle('active-off');
-    const isSharing = !btn.classList.contains('active-off');
-    this.showToast(isSharing ? "Screen sharing started" : "Screen sharing stopped", "primary");
+    const currentlySharing = Boolean(this._screenStream);
+    if (!currentlySharing) {
+      try {
+        const screenStream = await navigator.mediaDevices.getDisplayMedia({ video: true });
+        this._screenStream = screenStream;
+        const screenTrack = screenStream.getVideoTracks()[0];
+        Object.values(this._peerConnections || {}).forEach(pc => {
+          const sender = pc.getSenders().find(s => s.track && s.track.kind === 'video');
+          if (sender) sender.replaceTrack(screenTrack).catch(() => {});
+        });
+        screenTrack.onended = () => this.stopScreenShare();
+        btn.classList.add('active-off');
+        this.showToast("Screen sharing started", "primary");
+      } catch {
+        this.showToast("Screen share cancelled", "warning");
+      }
+    } else {
+      this.stopScreenShare();
+    }
+  },
+
+  stopScreenShare() {
+    const btn = document.getElementById('btn-class-screen');
+    if (this._screenStream) {
+      this._screenStream.getTracks().forEach(t => t.stop());
+      this._screenStream = null;
+    }
+    const camTrack = this._localStream ? this._localStream.getVideoTracks()[0] : null;
+    if (camTrack) {
+      Object.values(this._peerConnections || {}).forEach(pc => {
+        const sender = pc.getSenders().find(s => s.track && s.track.kind === 'video');
+        if (sender) sender.replaceTrack(camTrack).catch(() => {});
+      });
+    }
+    if (btn) btn.classList.remove('active-off');
+    this.showToast("Screen sharing stopped", "primary");
   },
 
   toggleClassFullscreen() {
@@ -1324,6 +1708,18 @@ const app = {
       fetch(`/api/classes/${this.activeClass.id}/leave`, { method: 'POST' });
     }
     if (this.classPollInterval) clearInterval(this.classPollInterval);
+    if (this.signalPollInterval) clearInterval(this.signalPollInterval);
+    if (this._localStream) {
+      this._localStream.getTracks().forEach(t => t.stop());
+      this._localStream = null;
+    }
+    if (this._screenStream) {
+      this._screenStream.getTracks().forEach(t => t.stop());
+      this._screenStream = null;
+    }
+    Object.values(this._peerConnections || {}).forEach(pc => { try { pc.close(); } catch {} });
+    this._peerConnections = {};
+    this._remoteStreams = {};
     this.activeClass = null;
 
     if (document.fullscreenElement && document.exitFullscreen) {
@@ -2888,9 +3284,13 @@ const app = {
   // -------------------------------------------------------------
   // 8. PRESERVED MODULES: COURSES, GRADES, TRANSCRIPTS, FEES, COMPLAINTS, FACULTY
   // -------------------------------------------------------------
-  async loadCourses() {
-    const res = await fetch('/api/courses');
-    const courses = await res.json();
+  async loadCourses(forceRefresh = false) {
+    let courses = !forceRefresh ? this.clientCacheGet('courses', 120000) : null;
+    if (!courses) {
+      const res = await fetch('/api/courses');
+      courses = await res.json();
+      this.clientCacheSet('courses', courses);
+    }
     this.courses = courses;
 
     const container = document.getElementById('courses-grid-container');
@@ -3025,8 +3425,12 @@ const app = {
   },
 
   async loadTimetable() {
-    const res = await fetch('/api/timetable');
-    const days = await res.json();
+    let days = this.clientCacheGet('timetable', 180000);
+    if (!days) {
+      const res = await fetch('/api/timetable');
+      days = await res.json();
+      this.clientCacheSet('timetable', days);
+    }
     this.timetableCache = days;
 
     const container = document.getElementById('timetable-schedule-container');
@@ -3832,7 +4236,8 @@ const app = {
         this.showToast(data.message, 'success');
         this.closeModal('modal-add-module');
         document.getElementById('add-module-form').reset();
-        await this.loadCourses();
+        this.clientCacheClear();
+        await this.loadCourses(true);
       } else {
         this.showToast(data.detail || "Failed to upload module", 'error');
       }

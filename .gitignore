@@ -2,6 +2,9 @@
 __pycache__/
 *.pyc
 *.pyo
+*.db
+*.xlsx
+*.pdf
 .DS_Store
 uploads/modules/*
 uploads/submissions/*

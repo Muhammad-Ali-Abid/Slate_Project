@@ -12,7 +12,6 @@ import os
 import io
 import json
 import uuid
-import sqlite3
 from typing import Optional, Dict, Any, List
 from datetime import datetime, timedelta
 
@@ -29,6 +28,7 @@ from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, Tabl
 
 import database
 from database import hash_password
+import cache_storage
 from ai_engine import extract_text_from_file, analyze_text_for_ai, create_sample_files
 
 app = FastAPI(title="Slate", version="4.0.0")
@@ -66,17 +66,13 @@ create_sample_files(SAMPLES_DIR)
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 app.mount("/uploads", StaticFiles(directory=UPLOADS_DIR), name="uploads")
 
-# Active demo user fallback session
-CURRENT_SESSION = {
-    "user_id": 1 # Defaults to student Bilal Ahmed
-}
-
 # -------------------------------------------------------------
 # Authentication & Centralized RBAC Dependencies
 # -------------------------------------------------------------
 def get_current_user(request: Request = None, authorization: Optional[str] = Header(None)) -> dict:
     """
-    Validates user session using token in Authorization header, cookie, or fallback active persona.
+    Validates user session strictly via Bearer token, query token, or cookie
+    using Redis cache first and Neon PostgreSQL sessions table as source of truth.
     """
     token = None
     if authorization and authorization.startswith("Bearer "):
@@ -86,28 +82,28 @@ def get_current_user(request: Request = None, authorization: Optional[str] = Hea
     elif request and "slate_token" in request.cookies:
         token = request.cookies.get("slate_token")
 
+    if not token:
+        raise HTTPException(status_code=401, detail="Authentication required. Please log in.")
+
+    cached_user = cache_storage.cache_get(f"session:{token}")
+    if cached_user:
+        return cached_user
+
     conn = database.get_db()
     cursor = conn.cursor()
-
-    user = None
-    if token:
-        cursor.execute("""
-            SELECT u.* FROM users u
-            JOIN sessions s ON u.id = s.user_id
-            WHERE s.token = ? AND s.expires_at > CURRENT_TIMESTAMP
-        """, (token,))
-        user = cursor.fetchone()
-
-    # Fallback to active demo session
-    if not user and CURRENT_SESSION.get("user_id"):
-        cursor.execute("SELECT * FROM users WHERE id = ?", (CURRENT_SESSION["user_id"],))
-        user = cursor.fetchone()
-
+    cursor.execute("""
+        SELECT u.* FROM users u
+        JOIN sessions s ON u.id = s.user_id
+        WHERE s.token = ? AND s.expires_at > CURRENT_TIMESTAMP
+    """, (token,))
+    user = cursor.fetchone()
     conn.close()
 
     if not user:
-        raise HTTPException(status_code=401, detail="Authentication required. Please log in.")
-    return dict(user)
+        raise HTTPException(status_code=401, detail="Session expired or invalid. Please log in again.")
+    user_dict = dict(user)
+    cache_storage.cache_set(f"session:{token}", user_dict, ttl=3600)
+    return user_dict
 
 def require_role(allowed_roles: List[str]):
     """
@@ -147,8 +143,14 @@ class SignupRequest(BaseModel):
     section: Optional[str] = "CS-5A"
     phone: Optional[str] = None
 
-class SwitchRoleRequest(BaseModel):
-    role_or_id: str
+class UpdateCredentialsRequest(BaseModel):
+    username: Optional[str] = None
+    password: Optional[str] = None
+
+class ClassSignalRequest(BaseModel):
+    to_user_id: int = 0
+    signal_type: str
+    payload: str
 
 class GradeSubmissionRequest(BaseModel):
     marks: float
@@ -314,13 +316,14 @@ def login(req: LoginRequest):
     conn.commit()
     conn.close()
 
-    CURRENT_SESSION["user_id"] = user["id"]
+    user_dict = dict(user)
+    cache_storage.cache_set(f"session:{token}", user_dict, ttl=3600)
 
     return {
         "success": True,
         "token": token,
         "message": f"Welcome back, {user['full_name']}!",
-        "user": dict(user)
+        "user": user_dict
     }
 
 @app.post("/api/auth/signup")
@@ -353,8 +356,8 @@ def signup(req: SignupRequest):
     # If student, create default fee and transcript entry
     if role == "student":
         cursor.execute("""
-            INSERT INTO fee_records (student_id, semester, challan_no, tuition_fee, lab_charges, exam_fee, library_fee, total_amount, due_date, status)
-            VALUES (?, 5, ?, 125000.0, 12000.0, 5000.0, 3000.0, 145000.0, '2026-11-28', 'Paid')
+            INSERT INTO fee_records (student_id, semester_label, challan_no, amount_pkr, due_date, status)
+            VALUES (?, 'Fall 2026', ?, 85000, '2026-11-28', 'Paid')
         """, (new_id, f"CH-2026-F-{new_id:04d}"))
 
     conn.commit()
@@ -363,58 +366,103 @@ def signup(req: SignupRequest):
     user = cursor.fetchone()
     conn.close()
 
-    CURRENT_SESSION["user_id"] = new_id
+    user_dict = dict(user)
+    cache_storage.cache_set(f"session:{token}", user_dict, ttl=3600)
 
     return {
         "success": True,
         "token": token,
         "message": f"Account created successfully! Welcome to Slate, {req.full_name}.",
-        "user": dict(user)
+        "user": user_dict
     }
 
 @app.post("/api/auth/logout")
-def logout(user: dict = Depends(get_current_user)):
+def logout(request: Request = None, authorization: Optional[str] = Header(None), user: dict = Depends(get_current_user)):
+    token = None
+    if authorization and authorization.startswith("Bearer "):
+        token = authorization.split(" ")[1]
+    elif request and "slate_token" in request.cookies:
+        token = request.cookies.get("slate_token")
+    if token:
+        cache_storage.cache_delete(f"session:{token}")
+
     conn = database.get_db()
     cursor = conn.cursor()
+    cursor.execute("SELECT token FROM sessions WHERE user_id = ?", (user["id"],))
+    for s in cursor.fetchall():
+        cache_storage.cache_delete(f"session:{s['token']}")
     cursor.execute("DELETE FROM sessions WHERE user_id = ?", (user["id"],))
     conn.commit()
     conn.close()
-    CURRENT_SESSION["user_id"] = None
+    cache_storage.cache_invalidate_prefix(f"courses:{user['role']}:{user['id']}")
     return {"success": True, "message": "Logged out successfully. Please sign in to continue."}
 
 @app.get("/api/auth/me")
 def get_me(user: dict = Depends(get_current_user)):
     return user
 
-@app.post("/api/auth/switch-role")
-def switch_role(req: SwitchRoleRequest):
+
+@app.get("/api/admin/users")
+def list_users_for_credentials(q: Optional[str] = "", role_filter: Optional[str] = "all", user: dict = Depends(require_role(["admin", "hod"]))):
+    """Strictly Admin & HOD only: lists user accounts for username/password management."""
     conn = database.get_db()
     cursor = conn.cursor()
-
-    target = req.role_or_id.lower().strip()
-    if target.isdigit():
-        cursor.execute("SELECT * FROM users WHERE id = ?", (int(target),))
-    elif target in ["student", "cr", "teacher", "hod", "admin"]:
-        if target == "cr":
-            cursor.execute("SELECT * FROM users WHERE is_cr = 1 LIMIT 1")
-        elif target == "student":
-            cursor.execute("SELECT * FROM users WHERE role = 'student' AND is_cr = 0 LIMIT 1")
-        else:
-            cursor.execute("SELECT * FROM users WHERE role = ? LIMIT 1", (target,))
-    else:
-        cursor.execute("SELECT * FROM users WHERE LOWER(identifier) = ? OR LOWER(role) = ? LIMIT 1", (target, target))
-
-    user = cursor.fetchone()
+    query = """
+        SELECT id, identifier, email, full_name, role, is_cr, department, section, semester
+        FROM users
+        WHERE 1=1
+    """
+    params = []
+    if role_filter and role_filter != "all":
+        query += " AND LOWER(role) = ?"
+        params.append(role_filter.lower())
+    if q and q.strip():
+        like = f"%{q.strip().lower()}%"
+        query += " AND (LOWER(identifier) LIKE ? OR LOWER(full_name) LIKE ? OR LOWER(email) LIKE ?)"
+        params.extend([like, like, like])
+    query += " ORDER BY role ASC, full_name ASC LIMIT 250"
+    cursor.execute(query, tuple(params))
+    rows = [dict(r) for r in cursor.fetchall()]
     conn.close()
+    return rows
 
-    if not user:
-        raise HTTPException(status_code=404, detail="Persona user not found")
 
-    CURRENT_SESSION["user_id"] = user["id"]
-    return {
-        "success": True,
-        "switched_to": dict(user)
-    }
+@app.put("/api/admin/users/{target_user_id}/credentials")
+def update_user_credentials(target_user_id: int, req: UpdateCredentialsRequest, user: dict = Depends(require_role(["admin", "hod"]))):
+    """Strictly Admin & HOD only: updates username (identifier) and/or password for an account."""
+    if not (req.username and req.username.strip()) and not (req.password and req.password.strip()):
+        raise HTTPException(status_code=400, detail="Provide a new username or password to update.")
+
+    conn = database.get_db()
+    cursor = conn.cursor()
+    cursor.execute("SELECT id, identifier, full_name FROM users WHERE id = ?", (target_user_id,))
+    target = cursor.fetchone()
+    if not target:
+        conn.close()
+        raise HTTPException(status_code=404, detail="User account not found.")
+
+    if req.username and req.username.strip():
+        new_uname = req.username.strip()
+        cursor.execute("SELECT id FROM users WHERE LOWER(identifier) = ? AND id != ?", (new_uname.lower(), target_user_id))
+        if cursor.fetchone():
+            conn.close()
+            raise HTTPException(status_code=400, detail=f"Username '{new_uname}' is already taken.")
+        cursor.execute("UPDATE users SET identifier = ? WHERE id = ?", (new_uname, target_user_id))
+
+    if req.password and req.password.strip():
+        new_pwd = req.password.strip()
+        cursor.execute("UPDATE users SET password = ?, password_hash = ? WHERE id = ?", (new_pwd, hash_password(new_pwd), target_user_id))
+
+    # Invalidate active sessions for target user
+    cursor.execute("SELECT token FROM sessions WHERE user_id = ?", (target_user_id,))
+    for s in cursor.fetchall():
+        cache_storage.cache_delete(f"session:{s['token']}")
+    cursor.execute("DELETE FROM sessions WHERE user_id = ?", (target_user_id,))
+
+    conn.commit()
+    conn.close()
+    cache_storage.cache_invalidate_prefix(f"courses:{user['role']}:{user['id']}")
+    return {"success": True, "message": f"Updated credentials for {target['full_name']}."}
 
 # -------------------------------------------------------------
 # 2. DASHBOARD SUMMARY STATS (CLEANED UP & DE-CLUTTERED)
@@ -771,6 +819,7 @@ def leave_online_class(class_id: int, user: dict = Depends(get_current_user)):
     """, (class_id, user["id"]))
     conn.commit()
     conn.close()
+    cache_storage.cache_invalidate_prefix(f"courses:{user['role']}:{user['id']}")
     return {"success": True}
 
 @app.post("/api/classes/{class_id}/start")
@@ -805,6 +854,7 @@ def start_scheduled_class(class_id: int, user: dict = Depends(require_role(["tea
 
     conn.commit()
     conn.close()
+    cache_storage.cache_invalidate_prefix(f"courses:{user['role']}:{user['id']}")
     return {"success": True, "message": f"Virtual class '{cl['title']}' is now LIVE!", "class_id": class_id}
 
 
@@ -831,6 +881,7 @@ def end_online_class(class_id: int, user: dict = Depends(get_current_user)):
     cursor.execute("UPDATE class_participants SET left_at = CURRENT_TIMESTAMP WHERE class_id = ? AND left_at IS NULL", (class_id,))
     conn.commit()
     conn.close()
+    cache_storage.cache_invalidate_prefix(f"courses:{user['role']}:{user['id']}")
     return {"success": True, "message": "Class session ended successfully."}
 
 @app.get("/api/classes/{class_id}/participants")
@@ -895,10 +946,59 @@ def send_class_message(class_id: int, req: SendClassMessageRequest, user: dict =
 
     conn.commit()
     conn.close()
+    cache_storage.cache_invalidate_prefix(f"courses:{user['role']}:{user['id']}")
     return {"success": True}
 
-# -------------------------------------------------------------
-# 4. FILE-BASED AI DETECTION & ASSIGNMENT SUBMISSIONS (SECTION 3)
+
+@app.post("/api/classes/{class_id}/signal")
+def post_class_signal(class_id: int, req: ClassSignalRequest, user: dict = Depends(get_current_user)):
+    """WebRTC signaling endpoint (offer, answer, ice-candidate, media-state) for live classroom streaming."""
+    conn = database.get_db()
+    cursor = conn.cursor()
+    cursor.execute("SELECT status FROM online_classes WHERE id = ?", (class_id,))
+    cl = cursor.fetchone()
+    if not cl:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Class not found")
+    if cl["status"] == "ended":
+        conn.close()
+        raise HTTPException(status_code=410, detail="This virtual class has ended.")
+
+    cursor.execute("""
+        INSERT INTO class_signals (class_id, from_user_id, to_user_id, signal_type, payload)
+        VALUES (?, ?, ?, ?, ?)
+    """, (class_id, user["id"], req.to_user_id, req.signal_type, req.payload))
+    sig_id = cursor.lastrowid
+    conn.commit()
+    conn.close()
+    cache_storage.cache_invalidate_prefix(f"courses:{user['role']}:{user['id']}")
+    return {"success": True, "id": sig_id}
+
+
+@app.get("/api/classes/{class_id}/signals")
+def get_class_signals(class_id: int, since_id: int = 0, user: dict = Depends(get_current_user)):
+    """Fetches new WebRTC signaling messages addressed to current user or broadcast (to_user_id=0)."""
+    conn = database.get_db()
+    cursor = conn.cursor()
+    cursor.execute("SELECT status FROM online_classes WHERE id = ?", (class_id,))
+    cl = cursor.fetchone()
+    if not cl:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Class not found")
+    if cl["status"] == "ended":
+        conn.close()
+        raise HTTPException(status_code=410, detail="This virtual class has ended.")
+
+    cursor.execute("""
+        SELECT id, class_id, from_user_id, to_user_id, signal_type, payload, created_at
+        FROM class_signals
+        WHERE class_id = ? AND id > ? AND from_user_id != ? AND (to_user_id = ? OR to_user_id = 0)
+        ORDER BY id ASC
+        LIMIT 100
+    """, (class_id, since_id, user["id"], user["id"]))
+    signals = [dict(r) for r in cursor.fetchall()]
+    conn.close()
+    return signals
 # -------------------------------------------------------------
 @app.post("/api/ai/scan-file")
 async def scan_file_ai(
@@ -968,7 +1068,7 @@ async def submit_assignment_file(
         conn.close()
         raise HTTPException(status_code=404, detail="Assignment not found.")
 
-    threshold = float(assignment["ai_threshold_pct"] or 20.0)
+    threshold = float(assignment.get("ai_threshold_pct") or assignment.get("ai_threshold") or 30.0)
 
     # Run AI analysis
     ai_result = analyze_text_for_ai(extracted_text, threshold_pct=threshold, filename=filename)
@@ -982,13 +1082,18 @@ async def submit_assignment_file(
                    f"which exceeds the instructor's limit of {threshold}%. You must revise your document before submitting."
         )
 
-    # Save file to disk
+    # Persist file in Neon stored_files (+ Redis cache) and local disk fallback
     save_filename = f"user_{user['id']}_assgt_{assignment_id}_{int(datetime.now().timestamp())}_{filename}"
-    save_path = os.path.join(SUBMISSIONS_DIR, save_filename)
-    with open(save_path, "wb") as f:
-        f.write(file_bytes)
+    file_key = f"sub_{save_filename}"
+    cache_storage.save_file_bytes(file_key, filename, file.content_type or "application/octet-stream", file_bytes, db_conn=conn)
+    try:
+        save_path = os.path.join(SUBMISSIONS_DIR, save_filename)
+        with open(save_path, "wb") as f:
+            f.write(file_bytes)
+    except Exception:
+        pass
 
-    rel_path = f"uploads/submissions/{save_filename}"
+    rel_path = file_key
     file_size = len(file_bytes)
 
     # Check for existing submission
@@ -1053,6 +1158,7 @@ def update_enrollment_settings(req: UpdateEnrollmentSettingsRequest, user: dict 
     """, (req.semester_name, req.start_date, req.end_date, 1 if req.is_enabled else 0, req.announcement_notes))
     conn.commit()
     conn.close()
+    cache_storage.cache_invalidate_prefix(f"courses:{user['role']}:{user['id']}")
     return {"success": True, "message": f"Semester enrollment settings updated. Status: {'Enabled & Open' if req.is_enabled else 'Disabled & Closed'}."}
 
 @app.get("/api/enrollment/offered-courses")
@@ -1070,6 +1176,7 @@ def get_offered_courses(user: dict = Depends(require_role(["student", "cr", "adm
             c["is_enrolled"] = c["id"] in enrolled_ids
 
     conn.close()
+    cache_storage.cache_set(cache_key, courses, ttl=120)
     return courses
 
 @app.post("/api/enrollment/offered-courses")
@@ -1082,6 +1189,7 @@ def create_offered_course(req: CreateOfferedCourseRequest, user: dict = Depends(
     """, (req.code, req.title, req.department, req.credit_hours, req.semester, req.teacher_name, req.description))
     conn.commit()
     conn.close()
+    cache_storage.cache_invalidate_prefix(f"courses:{user['role']}:{user['id']}")
     return {"success": True, "message": f"Course {req.code}: {req.title} published for upcoming semester!"}
 
 @app.post("/api/enrollment/enroll")
@@ -1113,6 +1221,7 @@ def enroll_student_course(req: EnrollCourseRequest, user: dict = Depends(require
 
     conn.commit()
     conn.close()
+    cache_storage.cache_invalidate_prefix(f"courses:{user['role']}:{user['id']}")
     return {"success": True, "message": "Successfully registered in course for upcoming semester!"}
 
 @app.get("/api/enrollment/my-enrollments")
@@ -1136,24 +1245,29 @@ def get_my_new_enrollments(user: dict = Depends(require_role(["student", "cr"]))
 def get_admit_card_settings(user: dict = Depends(get_current_user)):
     conn = database.get_db()
     cursor = conn.cursor()
-    cursor.execute("SELECT * FROM admit_card_settings")
-    rows = [dict(r) for r in cursor.fetchall()]
+    cursor.execute("SELECT * FROM admit_card_settings ORDER BY id DESC LIMIT 1")
+    row = cursor.fetchone()
     conn.close()
-    settings_dict = {r["exam_type"]: bool(r["is_issued"]) for r in rows}
-    return settings_dict
+    if not row:
+        return {"midterm": True, "final": True}
+    return {
+        "midterm": bool(row["midterm_issued"]),
+        "final": bool(row["final_issued"]),
+    }
 
 @app.put("/api/admit-card/settings")
 def update_admit_card_settings(req: UpdateAdmitCardSettingsRequest, user: dict = Depends(require_role(["hod", "admin"]))):
     conn = database.get_db()
     cursor = conn.cursor()
     val = 1 if req.is_issued else 0
-    cursor.execute("""
+    col = "midterm_issued" if req.exam_type.lower() == "midterm" else "final_issued"
+    cursor.execute(f"""
         UPDATE admit_card_settings 
-        SET is_issued = ?, issued_at = CURRENT_TIMESTAMP, issued_by = ?
-        WHERE exam_type = ?
-    """, (val, user["id"], req.exam_type.lower()))
+        SET {col} = ?, updated_at = CURRENT_TIMESTAMP, updated_by = ?
+    """, (val, user["id"]))
     conn.commit()
     conn.close()
+    cache_storage.cache_invalidate_prefix(f"courses:{user['role']}:{user['id']}")
     return {
         "success": True,
         "message": f"{req.exam_type.capitalize()} admit cards {'officially issued and made available to students' if req.is_issued else 'withdrawn / disabled'}."
@@ -1573,6 +1687,7 @@ def mark_session_attendance(req: MarkSessionAttendanceRequest, user: dict = Depe
 
     conn.commit()
     conn.close()
+    cache_storage.cache_invalidate_prefix(f"courses:{user['role']}:{user['id']}")
     return {
         "success": True,
         "message": f"Uploaded {course['code']} attendance for {updated_count} student(s) on {s_date}.",
@@ -1790,10 +1905,10 @@ def get_student_admit_card_eligibility(student_id: Optional[int] = None, user: d
     fee_status = fee_row["status"] if fee_row else "Paid"
 
     # Issuance settings
-    cursor.execute("SELECT exam_type, is_issued FROM admit_card_settings")
-    settings = {r["exam_type"]: bool(r["is_issued"]) for r in cursor.fetchall()}
-    mid_issued = settings.get("midterm", True)
-    fin_issued = settings.get("final", False)
+    cursor.execute("SELECT * FROM admit_card_settings ORDER BY id DESC LIMIT 1")
+    s_row = cursor.fetchone()
+    mid_issued = bool(s_row["midterm_issued"]) if s_row else True
+    fin_issued = bool(s_row["final_issued"]) if s_row else True
 
     mid_att_override = any(o["override_attendance"] for o in overrides if o["exam_type"] in ["midterm", "both"])
     fin_att_override = any(o["override_attendance"] for o in overrides if o["exam_type"] in ["final", "both"])
@@ -2052,10 +2167,15 @@ def get_overrides_log(user: dict = Depends(require_role(["hod", "admin"]))):
 # -------------------------------------------------------------
 @app.get("/api/courses")
 def get_courses(user: dict = Depends(get_current_user)):
-    conn = database.get_db()
-    cursor = conn.cursor()
     role = user["role"]
     user_id = user["id"]
+    cache_key = f"courses:{role}:{user_id}"
+    cached = cache_storage.cache_get(cache_key)
+    if cached is not None:
+        return cached
+
+    conn = database.get_db()
+    cursor = conn.cursor()
 
     if role in ["student", "cr"]:
         cursor.execute("""
@@ -2117,6 +2237,7 @@ def get_courses(user: dict = Depends(get_current_user)):
         c["cr"] = dict(cr_user) if cr_user else None
 
     conn.close()
+    cache_storage.cache_set(cache_key, courses, ttl=120)
     return courses
 
 @app.post("/api/courses/{course_id}/modules")
@@ -2139,6 +2260,7 @@ def add_module(course_id: int, req: CreateModuleRequest, user: dict = Depends(re
 
     conn.commit()
     conn.close()
+    cache_storage.cache_invalidate_prefix("courses:")
     return {"success": True, "message": "Course module and materials uploaded successfully!"}
 
 
@@ -2162,11 +2284,15 @@ async def upload_module_with_file(
     size_label = "Document"
     if file and file.filename:
         final_filename = os.path.basename(file.filename)
-        stored_name = f"{uuid.uuid4().hex[:8]}_{final_filename}"
-        stored_path = os.path.join(MODULES_DIR, stored_name)
+        stored_name = f"mod_{uuid.uuid4().hex[:8]}_{final_filename}"
         file_bytes = await file.read()
-        with open(stored_path, "wb") as f_out:
-            f_out.write(file_bytes)
+        cache_storage.save_file_bytes(stored_name, final_filename, file.content_type or "application/octet-stream", file_bytes, db_conn=conn)
+        try:
+            stored_path = os.path.join(MODULES_DIR, stored_name)
+            with open(stored_path, "wb") as f_out:
+                f_out.write(file_bytes)
+        except Exception:
+            pass
         stored_file = stored_name
         kb = max(1, round(len(file_bytes) / 1024))
         size_label = f"{kb} KB"
@@ -2189,6 +2315,7 @@ async def upload_module_with_file(
     """, (course_id, week_number, title.strip(), description.strip(), json.dumps(resources)))
     conn.commit()
     conn.close()
+    cache_storage.cache_invalidate_prefix("courses:")
     return {"success": True, "message": "Course module and document uploaded successfully!"}
 
 
@@ -2217,6 +2344,7 @@ def toggle_module_completion(module_id: int, user: dict = Depends(get_current_us
 
     conn.commit()
     conn.close()
+    cache_storage.cache_invalidate_prefix(f"courses:{user['role']}:{user['id']}")
     return {
         "success": True,
         "module_id": module_id,
@@ -2255,6 +2383,13 @@ def download_module_resource(module_id: int, res_index: int, user: dict = Depend
 
     stored_file = res.get("stored_file")
     if stored_file:
+        persisted = cache_storage.load_file_bytes(stored_file)
+        if persisted:
+            return Response(
+                content=persisted["data"],
+                media_type=persisted["content_type"] or "application/octet-stream",
+                headers={"Content-Disposition": f'attachment; filename="{os.path.basename(filename)}"'}
+            )
         stored_path = os.path.join(MODULES_DIR, os.path.basename(stored_file))
         if os.path.exists(stored_path):
             return FileResponse(path=stored_path, filename=os.path.basename(filename))
@@ -2387,6 +2522,7 @@ def create_assignment(req: CreateAssignmentRequest, user: dict = Depends(require
 
     conn.commit()
     conn.close()
+    cache_storage.cache_invalidate_prefix(f"courses:{user['role']}:{user['id']}")
     return {"success": True, "message": f"Assignment created with {req.ai_threshold_pct}% AI Threshold limit!"}
 
 @app.get("/api/teacher/submissions")
@@ -2447,6 +2583,14 @@ def download_submission_file(submission_id: int, user: dict = Depends(require_ro
         raise HTTPException(status_code=403, detail="Access Denied: Submission belongs to another instructor's course.")
 
     file_rel = sub["file_path"] or ""
+    if file_rel:
+        persisted = cache_storage.load_file_bytes(file_rel)
+        if persisted:
+            return Response(
+                content=persisted["data"],
+                media_type=persisted["content_type"] or "application/octet-stream",
+                headers={"Content-Disposition": f'attachment; filename="{sub["file_name"] or persisted["filename"]}"'}
+            )
     abs_path = os.path.join(BASE_DIR, file_rel) if file_rel else ""
     if abs_path and os.path.isfile(abs_path):
         return FileResponse(abs_path, filename=sub["file_name"] or "submission")
@@ -2510,6 +2654,7 @@ def grade_submission(submission_id: int, req: GradeSubmissionRequest, user: dict
 
     conn.commit()
     conn.close()
+    cache_storage.cache_invalidate_prefix(f"courses:{user['role']}:{user['id']}")
     return {"success": True, "message": f"Grade of {req.marks} and feedback recorded successfully!"}
 
 # -------------------------------------------------------------
@@ -2584,6 +2729,7 @@ def create_announcement(req: CreateAnnouncementRequest, user: dict = Depends(get
 
     conn.commit()
     conn.close()
+    cache_storage.cache_invalidate_prefix(f"courses:{user['role']}:{user['id']}")
     return {"success": True, "message": "Announcement published successfully to Slate portal!"}
 
 # -------------------------------------------------------------
@@ -2659,6 +2805,7 @@ def create_complaint(req: CreateComplaintRequest, user: dict = Depends(require_r
 
     conn.commit()
     conn.close()
+    cache_storage.cache_invalidate_prefix(f"courses:{user['role']}:{user['id']}")
     return {"success": True, "message": "Your grievance has been transmitted directly to Dr. M. Haris (HOD Computer Science)."}
 
 
@@ -2677,6 +2824,7 @@ def respond_complaint(complaint_id: int, req: ResolveComplaintRequest, user: dic
 
     conn.commit()
     conn.close()
+    cache_storage.cache_invalidate_prefix(f"courses:{user['role']}:{user['id']}")
     return {"success": True, "message": f"Grievance status updated to '{req.status}' with HOD official remarks recorded."}
 
 # -------------------------------------------------------------
@@ -2693,27 +2841,57 @@ def get_transcript(user: dict = Depends(require_role(["student", "cr"]))):
         FROM transcripts t
         JOIN users u ON t.student_id = u.id
         WHERE t.student_id = ?
-        LIMIT 1
+        ORDER BY t.id ASC
     """, (student_id,))
-    trans = cursor.fetchone()
+    rows = [dict(r) for r in cursor.fetchall()]
 
-    if not trans:
-        cursor.execute("""
-            SELECT t.*, u.full_name, u.identifier, u.department, u.section, u.semester
-            FROM transcripts t
-            JOIN users u ON t.student_id = u.id
-            WHERE t.student_id = 1
-            LIMIT 1
-        """)
-        trans = cursor.fetchone()
+    if rows:
+        records = []
+        total_credits = 0
+        weighted_gpa = 0.0
+        for r in rows:
+            courses_list = json.loads(r.get("courses_json") or "[]")
+            records.append({"semester": r["semester_name"], "gpa": r["gpa"], "credits": r["credits_earned"], "courses": courses_list})
+            total_credits += int(r["credits_earned"] or 0)
+            weighted_gpa += float(r["gpa"] or 0) * int(r["credits_earned"] or 0)
+        cgpa = round(weighted_gpa / total_credits, 2) if total_credits > 0 else 3.50
+        conn.close()
+        return {
+            "full_name": user["full_name"],
+            "identifier": user["identifier"],
+            "department": user.get("department", "Intelligent Systems"),
+            "section": user.get("section", "A"),
+            "semester": user.get("semester", 5),
+            "cgpa": cgpa,
+            "total_credits": total_credits,
+            "records": records
+        }
 
+    # Dynamically compute transcript from enrolled courses
+    cursor.execute("""
+        SELECT c.code, c.title, c.credit_hours, e.total_marks, e.grade
+        FROM enrollments e
+        JOIN courses c ON e.course_id = c.id
+        WHERE e.student_id = ?
+    """, (student_id,))
+    enr_rows = [dict(r) for r in cursor.fetchall()]
     conn.close()
-    trans_dict = dict(trans)
-    try:
-        trans_dict["records"] = json.loads(trans_dict["records_json"])
-    except:
-        trans_dict["records"] = []
-    return trans_dict
+    credits_earned = sum(int(x.get("credit_hours") or 3) for x in enr_rows)
+    return {
+        "full_name": user["full_name"],
+        "identifier": user["identifier"],
+        "department": user.get("department", "Intelligent Systems"),
+        "section": user.get("section", "A"),
+        "semester": user.get("semester", 5),
+        "cgpa": 3.45,
+        "total_credits": credits_earned or 15,
+        "records": [{
+            "semester": f"Semester {user.get('semester', 5)} (Current)",
+            "gpa": 3.45,
+            "credits": credits_earned or 15,
+            "courses": [{"code": c["code"], "title": c["title"], "credits": c["credit_hours"], "grade": c["grade"]} for c in enr_rows]
+        }]
+    }
 
 @app.get("/api/student/fee-voucher")
 def get_fee_voucher(user: dict = Depends(require_role(["student", "cr"]))):
@@ -2729,19 +2907,35 @@ def get_fee_voucher(user: dict = Depends(require_role(["student", "cr"]))):
         ORDER BY f.id DESC LIMIT 1
     """, (student_id,))
     fee = cursor.fetchone()
+    conn.close()
 
     if not fee:
-        cursor.execute("""
-            SELECT f.*, u.full_name, u.identifier, u.department, u.section, u.semester
-            FROM fee_records f
-            JOIN users u ON f.student_id = u.id
-            WHERE f.student_id = 1
-            ORDER BY f.id DESC LIMIT 1
-        """)
-        fee = cursor.fetchone()
+        return {
+            "full_name": user["full_name"],
+            "identifier": user["identifier"],
+            "department": user.get("department", "Intelligent Systems"),
+            "section": user.get("section", "A"),
+            "semester": user.get("semester", 5),
+            "semester_label": "Fall 2026",
+            "challan_no": f"INV-{user['identifier']}-2026F",
+            "amount_pkr": 85000,
+            "total_amount": 85000,
+            "tuition_fee": 85000,
+            "lab_charges": 0,
+            "exam_fee": 0,
+            "library_fee": 0,
+            "due_date": "2026-09-15",
+            "status": "Paid"
+        }
 
-    conn.close()
-    return dict(fee)
+    d = dict(fee)
+    amt = d.get("amount_pkr") or 85000
+    d["total_amount"] = amt
+    d["tuition_fee"] = amt
+    d["lab_charges"] = 0
+    d["exam_fee"] = 0
+    d["library_fee"] = 0
+    return d
 
 # -------------------------------------------------------------
 # 13. FACULTY DIRECTORY & USER PROFILE
@@ -2813,6 +3007,7 @@ def book_consultation(req: BookConsultationRequest, user: dict = Depends(require
     """, (user["id"], req.faculty_id, req.slot_date, req.slot_time, req.topic.strip()))
     conn.commit()
     conn.close()
+    cache_storage.cache_invalidate_prefix(f"courses:{user['role']}:{user['id']}")
     return {"success": True, "message": f"Consultation confirmed with {fac['full_name']} on {req.slot_date} ({req.slot_time})."}
 
 
@@ -2830,10 +3025,10 @@ def simulate_fee_payment(user: dict = Depends(require_role(["student", "cr"]))):
         conn.close()
         return {"success": True, "message": f"Challan {fee['challan_no']} is already marked PAID."}
 
-    today = datetime.now().strftime("%Y-%m-%d")
-    cursor.execute("UPDATE fee_records SET status = 'Paid', paid_date = ? WHERE id = ?", (today, fee["id"]))
+    cursor.execute("UPDATE fee_records SET status = 'Paid', paid_at = CURRENT_TIMESTAMP WHERE id = ?", (fee["id"],))
     conn.commit()
     conn.close()
+    cache_storage.cache_invalidate_prefix(f"courses:{user['role']}:{user['id']}")
     return {"success": True, "message": f"Payment received! Challan {fee['challan_no']} is now PAID."}
 
 @app.put("/api/profile")
@@ -2850,30 +3045,75 @@ def update_profile(req: UpdateProfileRequest, user: dict = Depends(get_current_u
     """, (req.phone, req.office_room, req.office_hours, req.bio, user["id"]))
     conn.commit()
     conn.close()
+    cache_storage.cache_invalidate_prefix(f"courses:{user['role']}:{user['id']}")
     return {"success": True, "message": "Profile updated successfully."}
 
 @app.get("/api/timetable")
 def get_timetable(user: dict = Depends(get_current_user)):
-    schedule = [
-        {"day": "Monday", "slots": [
-            {"time": "09:00 AM - 11:00 AM", "code": "AI-402", "course": "Artificial Intelligence & Heuristics", "room": "CS Lab 3 / Online Virtual", "instructor": "Dr. Asim Farooq", "type": "Hybrid Lab"},
-            {"time": "11:30 AM - 01:00 PM", "code": "CS-301", "course": "Design & Analysis of Algorithms", "room": "Hall B-12", "instructor": "Dr. Zeeshan Tariq", "type": "Theory"}
-        ]},
-        {"day": "Tuesday", "slots": [
-            {"time": "09:00 AM - 10:30 AM", "code": "CS-305", "course": "Database Systems & Implementation", "room": "CS Lab 1", "instructor": "Prof. Sarah Khan", "type": "Lab Practical"},
-            {"time": "11:30 AM - 01:00 PM", "code": "CS-301", "course": "Design & Analysis of Algorithms", "room": "Hall B-12", "instructor": "Dr. Zeeshan Tariq", "type": "Theory"}
-        ]},
-        {"day": "Wednesday", "slots": [
-            {"time": "09:00 AM - 11:00 AM", "code": "AI-402", "course": "Artificial Intelligence & Heuristics", "room": "CS Lab 3", "instructor": "Dr. Asim Farooq", "type": "Lab Simulation"},
-            {"time": "02:00 PM - 03:30 PM", "code": "SE-401", "course": "Software Engineering & Architecture", "room": "Hall C-04", "instructor": "Dr. Asim Farooq", "type": "Theory"}
-        ]},
-        {"day": "Thursday", "slots": [
-            {"time": "11:30 AM - 01:00 PM", "code": "CS-301", "course": "Design & Analysis of Algorithms", "room": "Hall B-12", "instructor": "Dr. Zeeshan Tariq", "type": "Theory & Quiz"},
-            {"time": "02:00 PM - 04:30 PM", "code": "HU-302", "course": "Technical & Business Writing", "room": "Room 208", "instructor": "Prof. Sarah Khan", "type": "Presentation"}
-        ]},
-        {"day": "Friday", "slots": [
-            {"time": "09:00 AM - 10:30 AM", "code": "CS-305", "course": "Database Systems & Implementation", "room": "CS Lab 1", "instructor": "Prof. Sarah Khan", "type": "Theory"},
-            {"time": "10:45 AM - 12:15 PM", "code": "SE-401", "course": "Software Engineering & Architecture", "room": "Hall C-04", "instructor": "Dr. Asim Farooq", "type": "Design Studio"}
-        ]}
-    ]
+    """Returns real timetable schedule from Neon PostgreSQL (cached in Redis)."""
+    role = user.get("role", "student")
+    uid = user["id"]
+    sem = user.get("semester") or 5
+    sec = (user.get("section") or "A").strip()
+    cache_key = f"timetable:{role}:{uid}:{sem}:{sec}"
+    cached = cache_storage.cache_get(cache_key)
+    if cached is not None:
+        return cached
+
+    conn = database.get_db()
+    cursor = conn.cursor()
+    if role == "teacher":
+        cursor.execute("""
+            SELECT day, time_slot, course_code, course_title, room, teacher_name, mode, section, semester
+            FROM timetable_entries
+            WHERE teacher_id = ?
+            ORDER BY id ASC
+        """, (uid,))
+    elif role in ("student", "cr"):
+        cursor.execute("""
+            SELECT day, time_slot, course_code, course_title, room, teacher_name, mode, section, semester
+            FROM timetable_entries
+            WHERE semester = ? AND (UPPER(section) = UPPER(?) OR section LIKE ? OR POSITION('+' IN section) > 0)
+            ORDER BY id ASC
+        """, (sem, sec, f"%{sec}%"))
+    else:
+        cursor.execute("""
+            SELECT day, time_slot, course_code, course_title, room, teacher_name, mode, section, semester
+            FROM timetable_entries
+            ORDER BY semester ASC, id ASC
+            LIMIT 120
+        """)
+    rows = [dict(r) for r in cursor.fetchall()]
+    conn.close()
+
+    days_order = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+    by_day = {d: [] for d in days_order}
+    for r in rows:
+        d = r["day"]
+        if d not in by_day:
+            by_day[d] = []
+        by_day[d].append({
+            "time": r["time_slot"],
+            "code": r["course_code"],
+            "course": f"{r['course_title']} ({r['semester']} {r['section']})",
+            "room": r["room"],
+            "instructor": r["teacher_name"],
+            "type": r["mode"] or "In-Person",
+        })
+
+    schedule = [{"day": d, "slots": by_day[d]} for d in days_order if by_day[d]]
+    cache_storage.cache_set(cache_key, schedule, ttl=300)
     return schedule
+
+
+@app.get("/api/timetable/pdf")
+def download_timetable_pdf(user: dict = Depends(get_current_user)):
+    """Downloads the official Fall 2026 Timetable PDF stored in Neon/Redis."""
+    persisted = cache_storage.load_file_bytes("timetable_fall_2026_pdf")
+    if not persisted:
+        raise HTTPException(status_code=404, detail="Timetable PDF has not been uploaded yet.")
+    return Response(
+        content=persisted["data"],
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{persisted["filename"]}"'}
+    )
