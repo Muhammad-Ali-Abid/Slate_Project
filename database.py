@@ -236,6 +236,7 @@ def create_schema(conn: PgConnectionWrapper):
         due_date TEXT NOT NULL,
         max_marks REAL DEFAULT 100.0,
         ai_threshold REAL DEFAULT 30.0,
+        ai_threshold_pct REAL DEFAULT 30.0,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     );
 
@@ -374,6 +375,8 @@ def create_schema(conn: PgConnectionWrapper):
         author_id INTEGER NOT NULL REFERENCES users(id),
         author_role TEXT NOT NULL,
         target_audience TEXT DEFAULT 'All',
+        target_scope TEXT DEFAULT 'All',
+        course_id INTEGER REFERENCES courses(id) ON DELETE SET NULL,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     );
 

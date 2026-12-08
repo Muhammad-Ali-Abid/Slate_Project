@@ -665,9 +665,9 @@ def get_dashboard_stats(user: dict = Depends(get_current_user)):
         """, (user_id, user_id))
         pending_count = cursor.fetchone()["pending_count"]
 
-        cursor.execute("SELECT cgpa FROM transcripts WHERE student_id = ? LIMIT 1", (user_id,))
+        cursor.execute("SELECT ROUND(AVG(gpa)::numeric, 2) as cgpa FROM transcripts WHERE student_id = ?", (user_id,))
         trans = cursor.fetchone()
-        cgpa = trans["cgpa"] if trans else 3.66
+        cgpa = float(trans["cgpa"]) if (trans and trans["cgpa"] is not None) else 3.45
 
         # Focused compact cards
         att_badge = "All Subjects Eligible" if eligible_subj == course_count else f"{eligible_subj}/{course_count} Subjects ≥75%"

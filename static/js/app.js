@@ -397,6 +397,11 @@ const app = {
     document.getElementById('side-user-name').textContent = user.full_name;
     document.getElementById('side-user-role').textContent = `${this.getRoleDisplayName(user)} • ${user.section || user.department}`;
 
+    const greetEl = document.getElementById('welcome-greeting');
+    const subEl = document.getElementById('welcome-subtext');
+    if (greetEl) greetEl.textContent = user.full_name;
+    if (subEl) subEl.textContent = `${this.getRoleDisplayName(user)} · ${user.department}${user.section ? ' · Section ' + user.section : ''}`;
+
     // Topbar badge & switcher synchronization
     const badge = document.getElementById('top-role-badge');
     badge.textContent = this.getRoleDisplayName(user);
