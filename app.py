@@ -161,6 +161,15 @@ class ClassSignalRequest(BaseModel):
     signal_type: str
     payload: str
 
+class JoinClassRequest(BaseModel):
+    mic_on: bool = True
+    cam_on: bool = True
+
+class ParticipantPermissionsRequest(BaseModel):
+    allow_mic: Optional[bool] = None
+    allow_cam: Optional[bool] = None
+    allow_screen: Optional[bool] = None
+
 class GradeSubmissionRequest(BaseModel):
     marks: float
     feedback: str
@@ -907,7 +916,7 @@ def get_class_details(class_id: int, user: dict = Depends(get_current_user)):
     return cl_dict
 
 @app.post("/api/classes/{class_id}/join")
-def join_online_class(class_id: int, user: dict = Depends(get_current_user)):
+def join_online_class(class_id: int, req: Optional[JoinClassRequest] = None, user: dict = Depends(get_current_user)):
     conn = database.get_db()
     cursor = conn.cursor()
 
@@ -945,16 +954,29 @@ def join_online_class(class_id: int, user: dict = Depends(get_current_user)):
             raise HTTPException(status_code=403, detail="You are not enrolled in this course. Access restricted.")
         role_in_class = "student"
 
+    is_muted = 0 if (req is None or req.mic_on) else 1
+    is_video_off = 0 if (req is None or req.cam_on) else 1
+
     # Add or update participant
-    cursor.execute("SELECT id FROM class_participants WHERE class_id = ? AND user_id = ?", (class_id, user_id))
+    cursor.execute("SELECT id, allow_mic, allow_cam, allow_screen FROM class_participants WHERE class_id = ? AND user_id = ?", (class_id, user_id))
     existing = cursor.fetchone()
     if existing:
-        cursor.execute("UPDATE class_participants SET left_at = NULL, role_in_class = ? WHERE id = ?", (role_in_class, existing["id"]))
+        cursor.execute("""
+            UPDATE class_participants
+            SET left_at = NULL, role_in_class = ?, is_muted = ?, is_video_off = ?
+            WHERE id = ?
+        """, (role_in_class, is_muted, is_video_off, existing["id"]))
+        perms = {
+            "allow_mic": bool(existing["allow_mic"] if existing["allow_mic"] is not None else 1),
+            "allow_cam": bool(existing["allow_cam"] if existing["allow_cam"] is not None else 1),
+            "allow_screen": bool(existing["allow_screen"] if existing["allow_screen"] is not None else 1),
+        }
     else:
         cursor.execute("""
-            INSERT INTO class_participants (class_id, user_id, role_in_class, is_muted, is_video_off)
-            VALUES (?, ?, ?, 1, 0)
-        """, (class_id, user_id, role_in_class))
+            INSERT INTO class_participants (class_id, user_id, role_in_class, is_muted, is_video_off, allow_mic, allow_cam, allow_screen)
+            VALUES (?, ?, ?, ?, ?, 1, 1, 1)
+        """, (class_id, user_id, role_in_class, is_muted, is_video_off))
+        perms = {"allow_mic": True, "allow_cam": True, "allow_screen": True}
 
     conn.commit()
     conn.close()
@@ -963,6 +985,7 @@ def join_online_class(class_id: int, user: dict = Depends(get_current_user)):
         "success": True,
         "role_in_class": role_in_class,
         "is_monitor": role_in_class == "monitor",
+        "permissions": perms,
         "message": "Joined classroom successfully" if role_in_class != "monitor" else "Entered classroom in Observer / Monitoring Mode (Silent Observer)."
     }
 
@@ -975,10 +998,62 @@ def leave_online_class(class_id: int, user: dict = Depends(get_current_user)):
         SET left_at = CURRENT_TIMESTAMP 
         WHERE class_id = ? AND user_id = ?
     """, (class_id, user["id"]))
+    cursor.execute("""
+        INSERT INTO class_signals (class_id, from_user_id, to_user_id, signal_type, payload)
+        VALUES (?, ?, 0, 'peer-left', ?)
+    """, (class_id, user["id"], json.dumps({"user_id": user["id"]})))
     conn.commit()
     conn.close()
-    cache_storage.cache_invalidate_prefix(f"courses:{user['role']}:{user['id']}")
     return {"success": True}
+
+
+@app.post("/api/classes/{class_id}/participants/{target_user_id}/permissions")
+def update_participant_permissions(
+    class_id: int,
+    target_user_id: int,
+    req: ParticipantPermissionsRequest,
+    user: dict = Depends(get_current_user)
+):
+    """Host teacher (or Admin) restricts/allows a student's mic, camera, and screen sharing."""
+    conn = database.get_db()
+    cursor = conn.cursor()
+    cursor.execute("SELECT * FROM online_classes WHERE id = ?", (class_id,))
+    cl = cursor.fetchone()
+    if not cl:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Class not found")
+
+    if user["role"] != "admin" and cl["teacher_id"] != user["id"]:
+        conn.close()
+        raise HTTPException(status_code=403, detail="Only the class host or administrator can manage participant permissions.")
+
+    cursor.execute("SELECT * FROM class_participants WHERE class_id = ? AND user_id = ?", (class_id, target_user_id))
+    part = cursor.fetchone()
+    if not part:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Participant not found in this session.")
+
+    allow_mic = int(req.allow_mic) if req.allow_mic is not None else int(part["allow_mic"] if part["allow_mic"] is not None else 1)
+    allow_cam = int(req.allow_cam) if req.allow_cam is not None else int(part["allow_cam"] if part["allow_cam"] is not None else 1)
+    allow_screen = int(req.allow_screen) if req.allow_screen is not None else int(part["allow_screen"] if part["allow_screen"] is not None else 1)
+
+    cursor.execute("""
+        UPDATE class_participants
+        SET allow_mic = ?, allow_cam = ?, allow_screen = ?
+        WHERE class_id = ? AND user_id = ?
+    """, (allow_mic, allow_cam, allow_screen, class_id, target_user_id))
+    conn.commit()
+    conn.close()
+
+    return {
+        "success": True,
+        "permissions": {
+            "allow_mic": bool(allow_mic),
+            "allow_cam": bool(allow_cam),
+            "allow_screen": bool(allow_screen),
+        },
+        "message": "Participant permissions updated."
+    }
 
 @app.post("/api/classes/{class_id}/start")
 def start_scheduled_class(class_id: int, user: dict = Depends(require_role(["teacher", "admin"]))):

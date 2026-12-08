@@ -1354,9 +1354,34 @@ const app = {
     }
   },
 
-  async joinClassroom(classId) {
+  confirmPrejoinClass() {
+    const classId = this._pendingJoinClassId;
+    if (!classId) return;
+    const micOn = document.getElementById('prejoin-mic-toggle')?.checked !== false;
+    const camOn = document.getElementById('prejoin-cam-toggle')?.checked !== false;
+    this.closeModal('modal-class-prejoin');
+    this.joinClassroom(classId, { micOn, camOn });
+  },
+
+  async joinClassroom(classId, mediaPrefs = null) {
+    if (!mediaPrefs) {
+      this._pendingJoinClassId = classId;
+      const micChk = document.getElementById('prejoin-mic-toggle');
+      const camChk = document.getElementById('prejoin-cam-toggle');
+      if (micChk) micChk.checked = true;
+      if (camChk) camChk.checked = true;
+      document.getElementById('modal-class-prejoin').style.display = 'flex';
+      if (window.lucide) lucide.createIcons();
+      return;
+    }
+
+    const { micOn, camOn } = mediaPrefs;
     try {
-      const res = await fetch(`/api/classes/${classId}/join`, { method: 'POST' });
+      const res = await fetch(`/api/classes/${classId}/join`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mic_on: micOn, cam_on: camOn })
+      });
       const joinData = await res.json();
       if (!res.ok) {
         this.showToast(joinData.detail || "Unable to join class", 'error');
@@ -1366,6 +1391,8 @@ const app = {
       const clRes = await fetch(`/api/classes/${classId}`);
       const cl = await clRes.json();
       this.activeClass = cl;
+      this._myClassRole = joinData.role_in_class;
+      this._myPermissions = joinData.permissions || { allow_mic: true, allow_cam: true, allow_screen: true };
 
       document.getElementById('classroom-modal-title').textContent = `${cl.course_code}: ${cl.title}`;
       const roleChip = document.getElementById('classroom-role-chip');
@@ -1380,6 +1407,11 @@ const app = {
         btnEnd.style.display = 'none';
       }
 
+      const micBtn = document.getElementById('btn-class-mic');
+      const camBtn = document.getElementById('btn-class-cam');
+      if (micBtn) micBtn.classList.toggle('active-off', !micOn);
+      if (camBtn) camBtn.classList.toggle('active-off', !camOn);
+
       document.getElementById('modal-classroom').style.display = 'flex';
       this.showToast(joinData.message, joinData.is_monitor ? 'warning' : 'success');
 
@@ -1388,11 +1420,12 @@ const app = {
       this._remoteStreams = {};
       this._participantsMap = {};
       this._lastSignalId = 0;
-      await this.startLocalMedia();
+      await this.startLocalMedia(micOn, camOn);
+      this.applyMyPermissions(this._myPermissions, true);
       await this.refreshClassroomRoomData();
       if (this.classPollInterval) clearInterval(this.classPollInterval);
       if (this.signalPollInterval) clearInterval(this.signalPollInterval);
-      this.classPollInterval = setInterval(() => this.refreshClassroomRoomData(), 3500);
+      this.classPollInterval = setInterval(() => this.refreshClassroomRoomData(), 2500);
       this.signalPollInterval = setInterval(() => this.pollClassSignals(), 1200);
 
       lucide.createIcons();
@@ -1401,7 +1434,7 @@ const app = {
     }
   },
 
-  async startLocalMedia() {
+  async startLocalMedia(micOn = true, camOn = true) {
     this._localStream = null;
     try {
       if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
@@ -1415,6 +1448,10 @@ const app = {
       } catch {
         this._localStream = null;
       }
+    }
+    if (this._localStream) {
+      this._localStream.getAudioTracks().forEach(t => { t.enabled = Boolean(micOn); });
+      this._localStream.getVideoTracks().forEach(t => { t.enabled = Boolean(camOn); });
     }
     this.renderClassroomVideoGrid();
   },
@@ -1544,9 +1581,84 @@ const app = {
         } else if (sig.signal_type === 'ice-candidate') {
           const pc = this._peerConnections[fromId];
           if (pc && data) await pc.addIceCandidate(new RTCIceCandidate(data)).catch(() => {});
+        } else if (sig.signal_type === 'peer-left') {
+          this.removeRemotePeer(fromId);
         }
       }
     } catch {}
+  },
+
+  removeRemotePeer(uid) {
+    const key = String(uid);
+    let changed = false;
+    if (this._peerConnections && this._peerConnections[key]) {
+      try { this._peerConnections[key].close(); } catch {}
+      delete this._peerConnections[key];
+      changed = true;
+    }
+    if (this._remoteStreams && this._remoteStreams[key]) {
+      try { this._remoteStreams[key].getTracks().forEach(t => t.stop()); } catch {}
+      delete this._remoteStreams[key];
+      changed = true;
+    }
+    if (changed) this.renderClassroomVideoGrid();
+  },
+
+  applyMyPermissions(perms, silent = false) {
+    const prev = this._myPermissions || { allow_mic: true, allow_cam: true, allow_screen: true };
+    this._myPermissions = {
+      allow_mic: perms.allow_mic !== 0 && perms.allow_mic !== false,
+      allow_cam: perms.allow_cam !== 0 && perms.allow_cam !== false,
+      allow_screen: perms.allow_screen !== 0 && perms.allow_screen !== false,
+    };
+
+    const micBtn = document.getElementById('btn-class-mic');
+    const camBtn = document.getElementById('btn-class-cam');
+    const scrBtn = document.getElementById('btn-class-screen');
+
+    if (!this._myPermissions.allow_mic) {
+      if (this._localStream) this._localStream.getAudioTracks().forEach(t => { t.enabled = false; });
+      if (micBtn) { micBtn.classList.add('active-off'); micBtn.title = 'Microphone restricted by Host'; }
+      if (!silent && prev.allow_mic) this.showToast('Host muted/restricted your microphone.', 'warning');
+    } else if (micBtn) {
+      micBtn.title = 'Toggle Microphone';
+    }
+
+    if (!this._myPermissions.allow_cam) {
+      if (this._localStream) this._localStream.getVideoTracks().forEach(t => { t.enabled = false; });
+      if (camBtn) { camBtn.classList.add('active-off'); camBtn.title = 'Camera restricted by Host'; }
+      if (!silent && prev.allow_cam) this.showToast('Host disabled/restricted your camera.', 'warning');
+    } else if (camBtn) {
+      camBtn.title = 'Toggle Camera';
+    }
+
+    if (!this._myPermissions.allow_screen) {
+      if (this._screenStream) this.stopScreenShare();
+      if (scrBtn) { scrBtn.classList.add('active-off'); scrBtn.title = 'Screen sharing restricted by Host'; }
+      if (!silent && prev.allow_screen) this.showToast('Host restricted your screen sharing.', 'warning');
+    } else if (scrBtn) {
+      scrBtn.title = 'Share Screen';
+    }
+  },
+
+  async toggleParticipantPermission(targetUserId, field, newVal) {
+    if (!this.activeClass) return;
+    try {
+      const res = await fetch(`/api/classes/${this.activeClass.id}/participants/${targetUserId}/permissions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ [field]: newVal })
+      });
+      const data = await res.json();
+      if (res.ok) {
+        this.showToast(data.message, 'success');
+        await this.refreshClassroomRoomData();
+      } else {
+        this.showToast(data.detail || 'Permission update failed', 'error');
+      }
+    } catch {
+      this.showToast('Failed to update permission', 'error');
+    }
   },
 
   async refreshClassroomRoomData() {
@@ -1567,7 +1679,29 @@ const app = {
       const participants = await pRes.json();
       document.getElementById('classroom-participant-count').textContent = participants.length;
       this._participantsMap = {};
-      participants.forEach(p => { this._participantsMap[p.user_id] = p; });
+      const activeIds = new Set();
+      participants.forEach(p => {
+        this._participantsMap[p.user_id] = p;
+        activeIds.add(String(p.user_id));
+      });
+
+      // Clean up peers who left so their video/screen tile never lingers
+      Object.keys(this._peerConnections || {}).forEach(uid => {
+        if (!activeIds.has(String(uid))) this.removeRemotePeer(uid);
+      });
+      Object.keys(this._remoteStreams || {}).forEach(uid => {
+        if (!activeIds.has(String(uid))) this.removeRemotePeer(uid);
+      });
+
+      // Enforce current user's host-configured permissions
+      if (this.currentUser && this._participantsMap[this.currentUser.id]) {
+        const me = this._participantsMap[this.currentUser.id];
+        this.applyMyPermissions({
+          allow_mic: me.allow_mic !== 0,
+          allow_cam: me.allow_cam !== 0,
+          allow_screen: me.allow_screen !== 0,
+        });
+      }
 
       // Initiate WebRTC offers to newly joined peers with higher user_id (deterministic glare avoidance)
       if (this.currentUser) {
@@ -1578,6 +1712,7 @@ const app = {
         }
       }
 
+      const isHostOrAdmin = this._myClassRole === 'host' || (this.currentUser && this.currentUser.role === 'admin');
       const rosterContainer = document.getElementById('classroom-participants-pane');
       rosterContainer.innerHTML = participants.map(p => {
         let badgeClass = 'badge-primary';
@@ -1590,15 +1725,29 @@ const app = {
           badgeLabel = `Observer (${p.platform_role.toUpperCase()})`;
         }
 
+        const allowMic = p.allow_mic !== 0;
+        const allowCam = p.allow_cam !== 0;
+        const allowScr = p.allow_screen !== 0;
+        const permControls = (isHostOrAdmin && p.role_in_class === 'student')
+          ? `<div style="display:flex;gap:4px;margin-top:6px;flex-wrap:wrap;">
+               <button type="button" class="btn ${allowMic ? 'btn-secondary' : 'btn-danger'}" style="padding:2px 7px;font-size:10.5px;" onclick="app.toggleParticipantPermission(${p.user_id}, 'allow_mic', ${!allowMic})">${allowMic ? 'Mic: On' : 'Mic: Blocked'}</button>
+               <button type="button" class="btn ${allowCam ? 'btn-secondary' : 'btn-danger'}" style="padding:2px 7px;font-size:10.5px;" onclick="app.toggleParticipantPermission(${p.user_id}, 'allow_cam', ${!allowCam})">${allowCam ? 'Cam: On' : 'Cam: Blocked'}</button>
+               <button type="button" class="btn ${allowScr ? 'btn-secondary' : 'btn-danger'}" style="padding:2px 7px;font-size:10.5px;" onclick="app.toggleParticipantPermission(${p.user_id}, 'allow_screen', ${!allowScr})">${allowScr ? 'Screen: On' : 'Screen: Blocked'}</button>
+             </div>`
+          : '';
+
         return `
-          <div style="display: flex; align-items: center; justify-content: space-between; padding: 8px 10px; background: #0F172A; border-radius: 4px;">
-            <div style="display: flex; align-items: center; gap: 8px;">
-              <div style="width: 24px; height: 24px; border-radius: 50%; background: #334155; font-size: 10.5px; display: flex; align-items: center; justify-content: center; font-weight: bold;">
-                ${p.full_name[0]}
+          <div style="padding: 8px 10px; background: #0F172A; border-radius: 4px;">
+            <div style="display: flex; align-items: center; justify-content: space-between;">
+              <div style="display: flex; align-items: center; gap: 8px;">
+                <div style="width: 24px; height: 24px; border-radius: 50%; background: #334155; font-size: 10.5px; display: flex; align-items: center; justify-content: center; font-weight: bold;">
+                  ${p.full_name[0]}
+                </div>
+                <span style="font-size: 12.5px; font-weight: 500;">${this.escapeHtml(p.full_name)}</span>
               </div>
-              <span style="font-size: 12.5px; font-weight: 500;">${p.full_name}</span>
+              <span class="badge ${badgeClass}" style="font-size: 10px;">${badgeLabel}</span>
             </div>
-            <span class="badge ${badgeClass}" style="font-size: 10px;">${badgeLabel}</span>
+            ${permControls}
           </div>
         `;
       }).join('');
@@ -1647,6 +1796,10 @@ const app = {
   },
 
   toggleClassMic() {
+    if (this._myPermissions && !this._myPermissions.allow_mic) {
+      this.showToast("Your microphone is restricted by the host.", "warning");
+      return;
+    }
     const btn = document.getElementById('btn-class-mic');
     btn.classList.toggle('active-off');
     const isMuted = btn.classList.contains('active-off');
@@ -1657,6 +1810,10 @@ const app = {
   },
 
   toggleClassCam() {
+    if (this._myPermissions && !this._myPermissions.allow_cam) {
+      this.showToast("Your camera is restricted by the host.", "warning");
+      return;
+    }
     const btn = document.getElementById('btn-class-cam');
     btn.classList.toggle('active-off');
     const isOff = btn.classList.contains('active-off');
@@ -1667,6 +1824,10 @@ const app = {
   },
 
   async toggleClassScreen() {
+    if (this._myPermissions && !this._myPermissions.allow_screen) {
+      this.showToast("Screen sharing is restricted by the host.", "warning");
+      return;
+    }
     const btn = document.getElementById('btn-class-screen');
     const currentlySharing = Boolean(this._screenStream);
     if (!currentlySharing) {
@@ -1788,7 +1949,7 @@ const app = {
 
   leaveClassroom(skipApi = false) {
     if (this.activeClass && !skipApi) {
-      fetch(`/api/classes/${this.activeClass.id}/leave`, { method: 'POST' });
+      fetch(`/api/classes/${this.activeClass.id}/leave`, { method: 'POST', keepalive: true }).catch(() => {});
     }
     if (this.classPollInterval) clearInterval(this.classPollInterval);
     if (this.signalPollInterval) clearInterval(this.signalPollInterval);

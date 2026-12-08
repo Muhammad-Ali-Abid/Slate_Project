@@ -1299,6 +1299,45 @@
 <!-- MODALS -->
 <!-- ============================================================= -->
 
+<!-- PRE-JOIN MEDIA SETUP MODAL (CAMERA & MIC PROMPT) -->
+<div id="modal-class-prejoin" class="modal-overlay" style="display: none;">
+  <div class="modal-content" style="max-width: 420px;">
+    <div class="modal-header">
+      <h3 style="font-size: 16px;">Join Virtual Session</h3>
+      <button class="btn btn-secondary" style="padding: 4px 8px; border: none;" onclick="app.closeModal('modal-class-prejoin')">✕</button>
+    </div>
+    <div class="modal-body">
+      <p class="text-secondary" style="font-size: 13px; margin-bottom: 16px;">Choose your audio and camera settings before entering the classroom:</p>
+      <div style="display: flex; flex-direction: column; gap: 12px;">
+        <label style="display: flex; align-items: center; justify-content: space-between; padding: 12px 14px; border: 1px solid var(--border-color); border-radius: 8px; cursor: pointer;">
+          <div style="display: flex; align-items: center; gap: 10px;">
+            <i data-lucide="mic" style="width: 18px; height: 18px; color: var(--primary);"></i>
+            <div>
+              <div style="font-weight: 600; font-size: 13.5px;">Microphone</div>
+              <div class="text-caption">Join with microphone enabled</div>
+            </div>
+          </div>
+          <input type="checkbox" id="prejoin-mic-toggle" checked style="width: 18px; height: 18px; accent-color: var(--accent);">
+        </label>
+        <label style="display: flex; align-items: center; justify-content: space-between; padding: 12px 14px; border: 1px solid var(--border-color); border-radius: 8px; cursor: pointer;">
+          <div style="display: flex; align-items: center; gap: 10px;">
+            <i data-lucide="video" style="width: 18px; height: 18px; color: var(--primary);"></i>
+            <div>
+              <div style="font-weight: 600; font-size: 13.5px;">Camera</div>
+              <div class="text-caption">Join with camera video on</div>
+            </div>
+          </div>
+          <input type="checkbox" id="prejoin-cam-toggle" checked style="width: 18px; height: 18px; accent-color: var(--accent);">
+        </label>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="btn btn-secondary" onclick="app.closeModal('modal-class-prejoin')">Cancel</button>
+      <button type="button" class="btn btn-accent" onclick="app.confirmPrejoinClass()">Join Session</button>
+    </div>
+  </div>
+</div>
+
 <!-- 1. LIVE VIRTUAL CLASSROOM MODAL (SECTION 2 + FULLSCREEN) -->
 <div id="modal-classroom" class="modal-overlay" style="display: none;">
   <div id="classroom-modal-container" class="modal-content" style="max-width: 980px; width: 95%;">
@@ -2153,7 +2192,7 @@
 <div id="toast-container"></div>
 
 <!-- Slate Core Application Logic -->
-<script src="/static/js/app.js?v=13"></script>
+<script src="/static/js/app.js?v=14"></script>
 
 </body>
 </html>

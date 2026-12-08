@@ -279,6 +279,9 @@ def create_schema(conn: PgConnectionWrapper):
         role_in_class TEXT NOT NULL,
         is_muted INTEGER DEFAULT 1,
         is_video_off INTEGER DEFAULT 0,
+        allow_mic INTEGER DEFAULT 1,
+        allow_cam INTEGER DEFAULT 1,
+        allow_screen INTEGER DEFAULT 1,
         joined_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         left_at TIMESTAMP
     );
