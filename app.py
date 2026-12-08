@@ -978,6 +978,9 @@ def join_online_class(class_id: int, req: Optional[JoinClassRequest] = None, use
         """, (class_id, user_id, role_in_class, is_muted, is_video_off))
         perms = {"allow_mic": True, "allow_cam": True, "allow_screen": True}
 
+    cursor.execute("SELECT COALESCE(MAX(id), 0) as max_sig FROM class_signals WHERE class_id = ?", (class_id,))
+    max_sig = int(cursor.fetchone()["max_sig"] or 0)
+
     conn.commit()
     conn.close()
 
@@ -986,6 +989,7 @@ def join_online_class(class_id: int, req: Optional[JoinClassRequest] = None, use
         "role_in_class": role_in_class,
         "is_monitor": role_in_class == "monitor",
         "permissions": perms,
+        "latest_signal_id": max_sig,
         "message": "Joined classroom successfully" if role_in_class != "monitor" else "Entered classroom in Observer / Monitoring Mode (Silent Observer)."
     }
 

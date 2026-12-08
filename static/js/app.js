@@ -1418,8 +1418,9 @@ const app = {
       // Start live participant, chat & WebRTC video signaling
       this._peerConnections = {};
       this._remoteStreams = {};
+      this._pendingIceCandidates = {};
       this._participantsMap = {};
-      this._lastSignalId = 0;
+      this._lastSignalId = joinData.latest_signal_id || 0;
       await this.startLocalMedia(micOn, camOn);
       this.applyMyPermissions(this._myPermissions, true);
       await this.refreshClassroomRoomData();
@@ -1498,6 +1499,7 @@ const app = {
           video.srcObject = t.stream;
           video.style.cssText = 'width:100%;height:100%;object-fit:cover;max-height:320px;';
           tile.appendChild(video);
+          video.play().catch(() => {});
         } else {
           const avatar = document.createElement('div');
           avatar.style.cssText = 'text-align:center;color:#CBD5E1;padding:24px;';
@@ -1513,6 +1515,7 @@ const app = {
         const video = tile.querySelector('video');
         if (video && t.stream && video.srcObject !== t.stream) {
           video.srcObject = t.stream;
+          video.play().catch(() => {});
         }
       }
     });
@@ -1530,19 +1533,37 @@ const app = {
   },
 
   async createPeerConnection(remoteUserId, initiator = false) {
-    if (this._peerConnections[remoteUserId]) return this._peerConnections[remoteUserId];
-    const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
-    this._peerConnections[remoteUserId] = pc;
+    const key = String(remoteUserId);
+    if (this._peerConnections[key]) return this._peerConnections[key];
+    const pc = new RTCPeerConnection({
+      iceServers: [
+        { urls: 'stun:stun.l.google.com:19302' },
+        { urls: 'stun:stun1.l.google.com:19302' },
+        { urls: 'stun:stun2.l.google.com:19302' }
+      ]
+    });
+    this._peerConnections[key] = pc;
 
+    const hasAudio = Boolean(this._localStream && this._localStream.getAudioTracks().length > 0);
+    const hasVideo = Boolean(this._localStream && this._localStream.getVideoTracks().length > 0);
     if (this._localStream) {
       this._localStream.getTracks().forEach(track => pc.addTrack(track, this._localStream));
     }
+    if (initiator) {
+      if (!hasAudio) pc.addTransceiver('audio', { direction: 'recvonly' });
+      if (!hasVideo) pc.addTransceiver('video', { direction: 'recvonly' });
+    }
 
     pc.ontrack = (event) => {
-      if (event.streams && event.streams[0]) {
-        this._remoteStreams[remoteUserId] = event.streams[0];
-        this.renderClassroomVideoGrid();
+      let stream = this._remoteStreams[key];
+      if (!stream) {
+        stream = (event.streams && event.streams[0]) ? event.streams[0] : new MediaStream();
+        this._remoteStreams[key] = stream;
       }
+      if (event.track && !stream.getTracks().some(t => t.id === event.track.id)) {
+        stream.addTrack(event.track);
+      }
+      this.renderClassroomVideoGrid();
     };
 
     pc.onicecandidate = (event) => {
@@ -1559,6 +1580,17 @@ const app = {
     return pc;
   },
 
+  async flushPendingIce(remoteUserId) {
+    const key = String(remoteUserId);
+    const pc = (this._peerConnections || {})[key];
+    const queue = (this._pendingIceCandidates || {})[key] || [];
+    if (!pc || !pc.remoteDescription || queue.length === 0) return;
+    this._pendingIceCandidates[key] = [];
+    for (const cand of queue) {
+      await pc.addIceCandidate(new RTCIceCandidate(cand)).catch(() => {});
+    }
+  },
+
   async pollClassSignals() {
     if (!this.activeClass) return;
     try {
@@ -1567,20 +1599,30 @@ const app = {
       const signals = await res.json();
       for (const sig of signals) {
         this._lastSignalId = Math.max(this._lastSignalId || 0, sig.id);
-        const fromId = sig.from_user_id;
+        const fromId = String(sig.from_user_id);
         const data = JSON.parse(sig.payload);
         if (sig.signal_type === 'offer') {
           const pc = await this.createPeerConnection(fromId, false);
           await pc.setRemoteDescription(new RTCSessionDescription(data));
+          await this.flushPendingIce(fromId);
           const answer = await pc.createAnswer();
           await pc.setLocalDescription(answer);
-          await this.sendClassSignal(fromId, 'answer', answer);
+          await this.sendClassSignal(Number(fromId), 'answer', answer);
         } else if (sig.signal_type === 'answer') {
           const pc = this._peerConnections[fromId];
-          if (pc) await pc.setRemoteDescription(new RTCSessionDescription(data));
+          if (pc && pc.signalingState === 'have-local-offer') {
+            await pc.setRemoteDescription(new RTCSessionDescription(data));
+            await this.flushPendingIce(fromId);
+          }
         } else if (sig.signal_type === 'ice-candidate') {
           const pc = this._peerConnections[fromId];
-          if (pc && data) await pc.addIceCandidate(new RTCIceCandidate(data)).catch(() => {});
+          if (pc && pc.remoteDescription && data) {
+            await pc.addIceCandidate(new RTCIceCandidate(data)).catch(() => {});
+          } else if (data) {
+            if (!this._pendingIceCandidates) this._pendingIceCandidates = {};
+            if (!this._pendingIceCandidates[fromId]) this._pendingIceCandidates[fromId] = [];
+            this._pendingIceCandidates[fromId].push(data);
+          }
         } else if (sig.signal_type === 'peer-left') {
           this.removeRemotePeer(fromId);
         }
