@@ -284,6 +284,11 @@ async def serve_index():
             return f.read()
     return "<h1>Slate is loading...</h1>"
 
+
+@app.get("/favicon.ico", include_in_schema=False)
+async def favicon():
+    return Response(status_code=204)
+
 # -------------------------------------------------------------
 # 1. AUTHENTICATION & AUTHORIZATION ENDPOINTS
 # -------------------------------------------------------------
