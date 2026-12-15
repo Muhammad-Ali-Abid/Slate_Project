@@ -33,29 +33,56 @@ except ImportError:
 # Typical synthetic / LLM phrase patterns and cliches
 AI_SIGNATURE_PATTERNS = [
     r"\bin conclusion\b",
-    r"\bit is important to (note|remember|consider)\b",
+    r"\bin summary\b",
+    r"\bto summarize\b",
+    r"\bit is important to (note|remember|consider|recognize|understand)\b",
+    r"\bit is worth noting that\b",
     r"\bfurthermore\b",
     r"\bmoreover\b",
+    r"\badditionally\b",
+    r"\bconsequently\b",
+    r"\bnotably\b",
+    r"\bultimately\b",
     r"\bdelve into\b",
     r"\bdelving into\b",
     r"\ba testament to\b",
+    r"\btestament to the\b",
     r"\bseamlessly\b",
     r"\bvital role\b",
     r"\bcrucial role\b",
+    r"\bpivotal role\b",
+    r"\bplays a (pivotal|vital|crucial|key|significant) role\b",
     r"\brich tapestry\b",
-    r"\bplays a pivotal role\b",
     r"\bin the realm of\b",
     r"\bcomprehensive understanding\b",
     r"\bnavigating the complexities\b",
-    r"\bit is worth noting that\b",
     r"\bholistic approach\b",
     r"\bmultifaceted\b",
     r"\bparadigm shift\b",
-    r"\btestament to the\b",
     r"\bembark on\b",
     r"\bfostering a\b",
-    r"\bintricate dance\b"
+    r"\bintricate dance\b",
+    r"\brapidly evolving\b",
+    r"\btoday's (digital|modern|technological|fast-paced)\b",
+    r"\bhighlights the importance\b",
+    r"\bunderscores the\b",
+    r"\btransformative (impact|potential|power)\b",
+    r"\bleverage\b",
+    r"\bstreamline\b",
+    r"\bencompasses\b",
+    r"\bfacilitates\b",
+    r"\brobust (framework|system|solution|approach)\b",
+    r"\bkey takeaway\b",
+    r"\bon the other hand\b",
+    r"\bin today's\b",
 ]
+
+AI_STARTER_TRANSITIONS = (
+    "additionally,", "furthermore,", "moreover,", "however,", "therefore,",
+    "consequently,", "in addition,", "in conclusion,", "in summary,", "overall,",
+    "notably,", "ultimately,", "importantly,", "similarly,", "meanwhile,",
+    "firstly,", "secondly,", "thirdly,", "finally,", "as a result,"
+)
 
 SUPPORTED_EXTENSIONS = [".pdf", ".docx", ".doc", ".txt"]
 MAX_FILE_SIZE_BYTES = 20 * 1024 * 1024  # 20 MB
@@ -384,41 +411,65 @@ def analyze_text_for_ai(text: str, threshold_pct: float = 20.0, filename: str = 
     ttr = (unique_words / len(lower_words)) if len(lower_words) > 0 else 0.5
     vocab_score = min(100, int(ttr * 130))
 
-    # 3. Formulaic AI pattern matching & sentence scoring
+    # 3. Formulaic AI pattern matching, structural cadence & lexical scoring
     flagged_sections: List[Dict[str, Any]] = []
     synthetic_sentence_count = 0
+    transition_starters = 0
+    generic_encyclopedic_hits = 0
 
     for s in sentences:
-        s_lower = s.lower()
+        s_lower = s.lower().strip()
         score = 0
         reasons = []
 
-        # Check for cliche patterns
+        # Check for signature AI markers
+        marker_hits = 0
         for pattern in AI_SIGNATURE_PATTERNS:
             if re.search(pattern, s_lower):
-                score += 35
+                marker_hits += 1
                 clean_pat = pattern.replace(r"\b", "")
                 reasons.append(f"Contains synthetic marker: '{clean_pat}'")
+        if marker_hits > 0:
+            score += 35 + min(30, (marker_hits - 1) * 20)
+
+        # Formal transition starter
+        if any(s_lower.startswith(tr) for tr in AI_STARTER_TRANSITIONS):
+            transition_starters += 1
+            score += 22
+            reasons.append("Formulaic transition opener")
 
         # Sentence length uniformity penalty
         words_in_s = len(s.split())
-        if 18 <= words_in_s <= 26 and score > 0:
-            score += 15
-            reasons.append("Syntactic uniformity in sentence cadence")
+        if 15 <= words_in_s <= 28:
+            score += 10 if marker_hits == 0 else 15
+            if marker_hits > 0:
+                reasons.append("Syntactic uniformity in sentence cadence")
 
-        # Passive voice boilerplate
+        # Passive / encyclopedic boilerplate
         if (
             "can be seen as" in s_lower
             or "serves as a" in s_lower
             or "is designed to" in s_lower
             or "it is evident that" in s_lower
+            or "is essential for" in s_lower
+            or "plays a key" in s_lower
+            or "allows organizations" in s_lower
+            or "enables users to" in s_lower
+            or "is widely used" in s_lower
+            or "refers to the" in s_lower
         ):
-            score += 20
-            reasons.append("Generic passive assertion structure")
+            generic_encyclopedic_hits += 1
+            score += 25
+            reasons.append("Generic encyclopedic assertion structure")
+
+        # Balanced antithesis ("While X, Y" / "Not only X, but also Y")
+        if s_lower.startswith("while ") or "not only " in s_lower and "but also" in s_lower:
+            score += 18
+            reasons.append("Balanced LLM antithesis phrasing")
 
         sentence_ai_prob = min(98, max(5, score))
 
-        if sentence_ai_prob >= 40:
+        if sentence_ai_prob >= 35:
             synthetic_sentence_count += 1
             flagged_sections.append({
                 "sentence": s,
@@ -426,12 +477,36 @@ def analyze_text_for_ai(text: str, threshold_pct: float = 20.0, filename: str = 
                 "reason": "; ".join(reasons) if reasons else "Formulaic clause structuring and low perplexity."
             })
 
+    # 4. Document-level statistical signals (modern LLMs avoid clichés but keep uniform cadence & zero specificity)
+    text_lower = text.lower()
+    has_markdown_ai_structure = bool(re.search(r"(\*\*[^*]{3,40}:\*\*|^\s*[-*•]\s+\*\*|\n\d+\.\s+\*\*)", text, re.MULTILINE))
+    contractions = len(re.findall(r"\b[a-z]+'(t|s|re|ve|ll|d|m)\b", text_lower))
+    first_person_grounding = len(re.findall(r"\b(i|we|our|my|myself|observed|implemented|encountered|tested|measured|debugged)\b", text_lower))
+    numeric_evidence = len(re.findall(r"\b\d+(?:\.\d+)?%?\b", text))
+
     # Calculate overall AI percentage
     base_fraction = synthetic_sentence_count / max(len(sentences), 1)
-    burstiness_penalty = max(0, (50 - burstiness_score) * 0.4)
-    vocab_penalty = max(0, (45 - vocab_score) * 0.3)
+    transition_ratio = transition_starters / max(len(sentences), 1)
+    encyclopedic_ratio = generic_encyclopedic_hits / max(len(sentences), 1)
 
-    raw_ai_pct = (base_fraction * 70.0) + burstiness_penalty + vocab_penalty
+    burstiness_penalty = max(0.0, (55 - burstiness_score) * 0.55)
+    vocab_penalty = max(0.0, (52 - vocab_score) * 0.45)
+    structure_bonus = 18.0 if has_markdown_ai_structure else 0.0
+    transition_bonus = min(22.0, transition_ratio * 55.0)
+    encyclopedic_bonus = min(18.0, encyclopedic_ratio * 45.0)
+    impersonal_bonus = 12.0 if (total_word_count >= 60 and contractions == 0 and first_person_grounding == 0) else 0.0
+    human_grounding_credit = min(22.0, first_person_grounding * 3.5 + contractions * 3.0 + min(3, numeric_evidence) * 2.5)
+
+    raw_ai_pct = (
+        (base_fraction * 68.0)
+        + burstiness_penalty
+        + vocab_penalty
+        + structure_bonus
+        + transition_bonus
+        + encyclopedic_bonus
+        + impersonal_bonus
+        - human_grounding_credit
+    )
     overall_ai_pct = round(min(96.0, max(4.0, raw_ai_pct)), 1)
     human_pct = round(100.0 - overall_ai_pct, 1)
 
