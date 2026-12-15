@@ -16,7 +16,7 @@ from typing import Optional, Dict, Any, List
 from datetime import datetime, timedelta
 
 from fastapi import FastAPI, HTTPException, Depends, Query, Request, status, UploadFile, File, Form, Header
-from fastapi.responses import HTMLResponse, JSONResponse, FileResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, FileResponse, Response, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
@@ -57,11 +57,7 @@ if not os.environ.get("VERCEL"):
     os.makedirs(TEMPLATES_DIR, exist_ok=True)
 os.makedirs(UPLOADS_DIR, exist_ok=True)
 os.makedirs(SUBMISSIONS_DIR, exist_ok=True)
-os.makedirs(SAMPLES_DIR, exist_ok=True)
 os.makedirs(MODULES_DIR, exist_ok=True)
-
-# Generate sample files for instant UI testing
-create_sample_files(SAMPLES_DIR)
 
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 app.mount("/uploads", StaticFiles(directory=UPLOADS_DIR), name="uploads")
@@ -854,7 +850,7 @@ def get_online_classes(user: dict = Depends(get_current_user)):
     return classes
 
 @app.post("/api/classes")
-def create_online_class(req: CreateClassRequest, user: dict = Depends(require_role(["teacher", "admin"]))):
+def create_online_class(req: CreateClassRequest, user: dict = Depends(require_role(["teacher"]))):
     conn = database.get_db()
     cursor = conn.cursor()
 
@@ -1060,8 +1056,8 @@ def update_participant_permissions(
     }
 
 @app.post("/api/classes/{class_id}/start")
-def start_scheduled_class(class_id: int, user: dict = Depends(require_role(["teacher", "admin"]))):
-    """Transitions a scheduled online class to LIVE immediately and adds host."""
+def start_scheduled_class(class_id: int, user: dict = Depends(require_role(["teacher"]))):
+    """Transitions a scheduled online class to LIVE immediately and adds host (Teacher only)."""
     conn = database.get_db()
     cursor = conn.cursor()
     cursor.execute("SELECT * FROM online_classes WHERE id = ?", (class_id,))
@@ -2614,6 +2610,10 @@ def download_module_resource(module_id: int, res_index: int, user: dict = Depend
         raise HTTPException(status_code=404, detail="Resource not found.")
 
     res = resources[res_index]
+    blob_url = res.get("blob_url")
+    if blob_url:
+        return RedirectResponse(url=blob_url)
+
     filename = str(res.get("file") or f"module_{module_id}_resource_{res_index}.txt")
     if filename.startswith("http"):
         filename = f"{mod['course_code']}_Week{mod['week_number']}_Resource.txt"

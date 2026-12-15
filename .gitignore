@@ -6,6 +6,8 @@ __pycache__/
 *.xlsx
 *.pdf
 .DS_Store
+Intro_to_ai_content/
+uploads/samples/
 uploads/modules/*
 uploads/submissions/*
 !.gitkeep

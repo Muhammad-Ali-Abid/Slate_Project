@@ -1461,29 +1461,6 @@
         <span class="badge badge-warning">Enforced by Slate</span>
       </div>
 
-      <!-- 1-Click Test Sample Buttons for Testing -->
-      <div style="margin-bottom: 14px; background: #F8FAFC; padding: 10px 14px; border-radius: 8px; border: 1px dashed var(--border-color);">
-        <span style="font-size: 11.5px; font-weight: 600; color: var(--text-secondary); display: block; margin-bottom: 6px;">Instant Sample Testing (Auto-scans PDF &amp; DOCX):</span>
-        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-          <button type="button" class="btn btn-secondary" style="padding: 4px 10px; font-size: 11.5px;" onclick="app.loadSampleFile('human', 'pdf')">
-            <i data-lucide="file-check" style="width: 13px; height: 13px; color: var(--success);"></i>
-            <span>Human Sample (.pdf &lt; 20%)</span>
-          </button>
-          <button type="button" class="btn btn-secondary" style="padding: 4px 10px; font-size: 11.5px;" onclick="app.loadSampleFile('ai', 'pdf')">
-            <i data-lucide="alert-triangle" style="width: 13px; height: 13px; color: var(--error);"></i>
-            <span>AI Sample (.pdf Exceeds Limit)</span>
-          </button>
-          <button type="button" class="btn btn-secondary" style="padding: 4px 10px; font-size: 11.5px;" onclick="app.loadSampleFile('human', 'docx')">
-            <i data-lucide="file-check" style="width: 13px; height: 13px; color: var(--success);"></i>
-            <span>Human Sample (.docx)</span>
-          </button>
-          <button type="button" class="btn btn-secondary" style="padding: 4px 10px; font-size: 11.5px;" onclick="app.loadSampleFile('ai', 'docx')">
-            <i data-lucide="alert-triangle" style="width: 13px; height: 13px; color: var(--error);"></i>
-            <span>AI Sample (.docx)</span>
-          </button>
-        </div>
-      </div>
-
       <!-- Drag & Drop File Upload Zone -->
       <div class="file-dropzone" id="file-dropzone" onclick="document.getElementById('assignment-file-input').click()">
         <input type="file" id="assignment-file-input" style="display: none;" accept=".pdf,.docx,.doc,.txt" onchange="app.onFileSelected(this)">
