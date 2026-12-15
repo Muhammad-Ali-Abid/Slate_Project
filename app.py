@@ -1398,7 +1398,14 @@ def update_enrollment_settings(req: UpdateEnrollmentSettingsRequest, user: dict 
 def get_offered_courses(user: dict = Depends(require_role(["student", "cr", "admin"]))):
     conn = database.get_db()
     cursor = conn.cursor()
-    cursor.execute("SELECT * FROM offered_courses WHERE is_published = 1 ORDER BY code ASC")
+    cursor.execute("""
+        SELECT id, course_code AS code, title, credit_hours, department,
+               instructor_name AS teacher_name, schedule AS description,
+               max_seats, is_open
+        FROM offered_courses
+        WHERE is_open = 1
+        ORDER BY course_code ASC
+    """)
     courses = [dict(row) for row in cursor.fetchall()]
 
     # If student, check which courses they have already enrolled in
@@ -1409,7 +1416,6 @@ def get_offered_courses(user: dict = Depends(require_role(["student", "cr", "adm
             c["is_enrolled"] = c["id"] in enrolled_ids
 
     conn.close()
-    cache_storage.cache_set(cache_key, courses, ttl=120)
     return courses
 
 @app.post("/api/enrollment/offered-courses")
@@ -1417,9 +1423,9 @@ def create_offered_course(req: CreateOfferedCourseRequest, user: dict = Depends(
     conn = database.get_db()
     cursor = conn.cursor()
     cursor.execute("""
-        INSERT INTO offered_courses (code, title, department, credit_hours, semester, teacher_name, description, is_published)
-        VALUES (?, ?, ?, ?, ?, ?, ?, 1)
-    """, (req.code, req.title, req.department, req.credit_hours, req.semester, req.teacher_name, req.description))
+        INSERT INTO offered_courses (course_code, title, credit_hours, department, instructor_name, schedule, is_open)
+        VALUES (?, ?, ?, ?, ?, ?, 1)
+    """, (req.code, req.title, req.credit_hours, req.department, req.teacher_name, req.description))
     conn.commit()
     conn.close()
     cache_storage.cache_invalidate_prefix(f"courses:{user['role']}:{user['id']}")
@@ -3373,7 +3379,7 @@ def get_teachers():
     teachers = [dict(row) for row in cursor.fetchall()]
 
     for t in teachers:
-        cursor.execute("SELECT code, title, room, schedule FROM courses WHERE teacher_id = ?", (t["id"],))
+        cursor.execute("SELECT code, title, room, semester, section FROM courses WHERE teacher_id = ?", (t["id"],))
         t["courses"] = [dict(c) for c in cursor.fetchall()]
 
     conn.close()
