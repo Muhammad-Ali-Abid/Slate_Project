@@ -4722,6 +4722,7 @@ const app = {
     if (!mod || !mod.resources || !mod.resources[resIndex]) return;
 
     const resource = mod.resources[resIndex];
+    const hasRemoteFile = Boolean(resource.blob_url || resource.stored_file);
     this.activeResourceContext = {
       course,
       module: mod,
@@ -4730,7 +4731,9 @@ const app = {
       slideIndex: 0,
       videoPlaying: false,
       videoSpeed: '1.0x',
-      quizSelections: {}
+      quizSelections: {},
+      previewLoading: hasRemoteFile,
+      remotePreview: null
     };
     this._videoElapsedSec = 0;
     if (this._videoTimerInterval) clearInterval(this._videoTimerInterval);
@@ -4742,6 +4745,24 @@ const app = {
     this.renderResourcePreviewBody();
     document.getElementById('modal-resource-preview').style.display = 'flex';
     if (window.lucide) lucide.createIcons();
+
+    if (hasRemoteFile) {
+      fetch(`/api/modules/${moduleId}/resource/${resIndex}/preview`)
+        .then(res => (res.ok ? res.json() : null))
+        .then(data => {
+          if (this.activeResourceContext && this.activeResourceContext.module.id === moduleId && this.activeResourceContext.index === resIndex) {
+            this.activeResourceContext.previewLoading = false;
+            this.activeResourceContext.remotePreview = data;
+            this.renderResourcePreviewBody();
+          }
+        })
+        .catch(() => {
+          if (this.activeResourceContext && this.activeResourceContext.module.id === moduleId && this.activeResourceContext.index === resIndex) {
+            this.activeResourceContext.previewLoading = false;
+            this.renderResourcePreviewBody();
+          }
+        });
+    }
   },
 
   downloadModuleResource(moduleId, resIndex, suggestedFileName = '') {
@@ -4776,6 +4797,60 @@ const app = {
     if (!ctx) return;
     const { resource: r, course, module: mod } = ctx;
     const body = document.getElementById('res-preview-body');
+    const token = localStorage.getItem('slate_token') || '';
+    const tokenQ = token ? `?token=${encodeURIComponent(token)}` : '';
+
+    if (ctx.previewLoading) {
+      body.innerHTML = `<div style="padding:36px;text-align:center;color:var(--secondary);font-size:13.5px;">Loading file content for <strong>${this.escapeHtml(r.file || r.title)}</strong>...</div>`;
+      return;
+    }
+
+    const rp = ctx.remotePreview;
+    if (rp && rp.kind === 'office') {
+      body.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px;flex-wrap:wrap;">
+          <span class="badge badge-primary">Live Slide Deck Preview</span>
+          <a href="${this.escapeHtml(rp.window_url)}" target="_blank" rel="noopener" class="btn btn-secondary" style="padding:5px 12px;font-size:12px;text-decoration:none;">Open Fullscreen Viewer</a>
+        </div>
+        <iframe src="${this.escapeHtml(rp.embed_url)}" style="width:100%;height:520px;border:1px solid var(--border-color);border-radius:8px;background:#fff;"></iframe>
+      `;
+      if (window.lucide) lucide.createIcons();
+      return;
+    }
+    if (rp && rp.kind === 'pdf') {
+      body.innerHTML = `
+        <iframe src="${this.escapeHtml(rp.view_url + tokenQ)}" style="width:100%;height:540px;border:1px solid var(--border-color);border-radius:8px;background:#fff;"></iframe>
+      `;
+      return;
+    }
+    if (rp && rp.kind === 'notebook') {
+      let codeIdx = 0;
+      const cellsHtml = (rp.cells || []).map(c => {
+        if (c.type === 'markdown') {
+          return `<div style="padding:12px 14px;background:#fff;border:1px solid var(--border-color);border-radius:8px;white-space:pre-wrap;font-size:13px;line-height:1.55;">${this.escapeHtml(c.source || '')}</div>`;
+        }
+        codeIdx += 1;
+        return `
+          <div style="border:1px solid var(--border-color);border-radius:8px;overflow:hidden;">
+            <div style="background:#F1F5F9;padding:4px 12px;font-size:11px;font-weight:600;color:#475569;">In [${codeIdx}]:</div>
+            <pre style="margin:0;padding:12px;background:#0F172A;color:#E2E8F0;font-size:12px;overflow-x:auto;line-height:1.5;">${this.escapeHtml(c.source || '')}</pre>
+            ${c.output ? `<pre style="margin:0;padding:10px 12px;background:#F8FAFC;border-top:1px solid var(--border-color);color:#334155;font-size:11.5px;overflow-x:auto;white-space:pre-wrap;">${this.escapeHtml(c.output)}</pre>` : ''}
+          </div>
+        `;
+      }).join('');
+      body.innerHTML = `<div style="display:flex;flex-direction:column;gap:10px;max-height:540px;overflow-y:auto;">${cellsHtml || '<div style="padding:16px;color:var(--secondary);">Empty notebook.</div>'}</div>`;
+      return;
+    }
+    if (rp && rp.kind === 'text') {
+      body.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+          <span class="badge badge-primary">${this.escapeHtml((rp.ext || 'txt').replace('.', '').toUpperCase())} File</span>
+          ${rp.truncated ? '<span style="font-size:11.5px;color:var(--secondary);">Preview truncated (download for full file)</span>' : ''}
+        </div>
+        <div class="code-viewer-box" style="max-height:500px;overflow:auto;">${this.escapeHtml(rp.text || '')}</div>
+      `;
+      return;
+    }
 
     if (r.type === 'pdf' && r.slides && r.slides.length > 0) {
       const slides = r.slides;
@@ -4977,9 +5052,19 @@ const app = {
   openCurrentResourceNewWindow() {
     const ctx = this.activeResourceContext;
     if (!ctx) return;
-    const { resource: r, course, module: mod } = ctx;
+    const { resource: r, course, module: mod, index } = ctx;
     if (r.type === 'link' && r.file && r.file.startsWith('http')) {
       window.open(r.file, '_blank', 'noopener');
+      return;
+    }
+    if (r.blob_url || r.stored_file) {
+      if (ctx.remotePreview && ctx.remotePreview.window_url) {
+        window.open(ctx.remotePreview.window_url, '_blank', 'noopener');
+        return;
+      }
+      const token = localStorage.getItem('slate_token') || '';
+      const tokenQ = token ? `?token=${encodeURIComponent(token)}` : '';
+      window.open(`/api/modules/${mod.id}/resource/${index}/view${tokenQ}`, '_blank', 'noopener');
       return;
     }
     const contentEl = document.getElementById('res-preview-body');

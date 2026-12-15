@@ -2699,6 +2699,189 @@ def download_module_resource(module_id: int, res_index: int, user: dict = Depend
         headers={"Content-Disposition": f'attachment; filename="{os.path.basename(filename)}"'}
     )
 
+
+def _load_module_resource_context(module_id: int, res_index: int):
+    """Fetches module, resource metadata, filename, and persisted bytes if stored."""
+    conn = database.get_db()
+    cursor = conn.cursor()
+    cursor.execute("""
+        SELECT m.*, c.code as course_code, c.title as course_title
+        FROM modules m
+        JOIN courses c ON m.course_id = c.id
+        WHERE m.id = ?
+    """, (module_id,))
+    mod = cursor.fetchone()
+    conn.close()
+    if not mod:
+        raise HTTPException(status_code=404, detail="Module not found.")
+    try:
+        resources = json.loads(mod["resources_json"] or "[]")
+    except Exception:
+        resources = []
+    if res_index < 0 or res_index >= len(resources):
+        raise HTTPException(status_code=404, detail="Resource not found.")
+    res = resources[res_index]
+    filename = str(res.get("file") or f"module_{module_id}_resource_{res_index}.txt")
+    if filename.startswith("http"):
+        filename = f"{mod['course_code']}_Week{mod['week_number']}_Resource.txt"
+
+    raw_bytes = None
+    content_type = None
+    stored_file = res.get("stored_file")
+    if stored_file:
+        persisted = cache_storage.load_file_bytes(stored_file)
+        if persisted:
+            raw_bytes = persisted["data"]
+            content_type = persisted.get("content_type")
+        else:
+            stored_path = os.path.join(MODULES_DIR, os.path.basename(stored_file))
+            if os.path.exists(stored_path):
+                with open(stored_path, "rb") as f:
+                    raw_bytes = f.read()
+    return mod, res, os.path.basename(filename), raw_bytes, content_type
+
+
+def _parse_ipynb_cells(raw_bytes: bytes) -> List[Dict[str, Any]]:
+    """Extracts clean markdown/code cells and text outputs from a Jupyter notebook."""
+    nb = json.loads(raw_bytes.decode("utf-8", errors="replace"))
+    cells = []
+    for c in nb.get("cells", [])[:150]:
+        ctype = c.get("cell_type", "code")
+        src = c.get("source", "")
+        if isinstance(src, list):
+            src = "".join(src)
+        out_parts = []
+        for out in c.get("outputs", [])[:5]:
+            txt = out.get("text")
+            if isinstance(txt, list):
+                txt = "".join(txt)
+            elif not txt and isinstance(out.get("data"), dict):
+                txt = out["data"].get("text/plain", "")
+                if isinstance(txt, list):
+                    txt = "".join(txt)
+            if txt:
+                out_parts.append(str(txt))
+        out_str = "\n".join(out_parts)
+        if len(out_str) > 3000:
+            out_str = out_str[:3000] + "\n... [output truncated]"
+        cells.append({"type": ctype, "source": src, "output": out_str})
+    return cells
+
+
+def _render_ipynb_html(title: str, subtitle: str, cells: List[Dict[str, Any]]) -> str:
+    """Renders a Jupyter notebook as a clean standalone HTML document."""
+    import html as html_lib
+    blocks = []
+    code_num = 0
+    for c in cells:
+        src = html_lib.escape(c.get("source", ""))
+        if c.get("type") == "markdown":
+            blocks.append(
+                f'<div style="padding:12px 16px;background:#fff;border:1px solid #E2E8F0;border-radius:8px;white-space:pre-wrap;line-height:1.6;">{src}</div>'
+            )
+        else:
+            code_num += 1
+            out = html_lib.escape(c.get("output", ""))
+            out_html = (
+                f'<pre style="margin:8px 0 0;padding:10px 12px;background:#F8FAFC;border-top:1px solid #E2E8F0;color:#334155;font-size:12px;overflow-x:auto;white-space:pre-wrap;">{out}</pre>'
+                if out else ""
+            )
+            blocks.append(
+                f'<div style="border:1px solid #CBD5E1;border-radius:8px;overflow:hidden;">'
+                f'<div style="background:#F1F5F9;padding:4px 12px;font-size:11px;font-weight:600;color:#475569;">In [{code_num}]:</div>'
+                f'<pre style="margin:0;padding:12px;background:#0F172A;color:#E2E8F0;font-size:12.5px;overflow-x:auto;line-height:1.5;">{src}</pre>'
+                f'{out_html}</div>'
+            )
+    return f"""<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><title>{html_lib.escape(title)}</title>
+<style>body{{font-family:system-ui,-apple-system,sans-serif;background:#F4F6FA;margin:0;padding:24px;color:#0F172A;}}
+.wrap{{max-width:960px;margin:0 auto;display:flex;flex-direction:column;gap:14px;}}
+.hdr{{background:#fff;padding:16px 20px;border:1px solid #E2E8F0;border-radius:10px;}}
+</style></head>
+<body><div class="wrap">
+<div class="hdr"><div style="font-size:12px;color:#64748B;">{html_lib.escape(subtitle)}</div><h2 style="margin:4px 0 0;font-size:18px;">{html_lib.escape(title)}</h2></div>
+{"".join(blocks)}
+</div></body></html>"""
+
+
+@app.get("/api/modules/{module_id}/resource/{res_index}/preview")
+def preview_module_resource(module_id: int, res_index: int, user: dict = Depends(get_current_user)):
+    """Returns structured preview metadata or content for a module resource."""
+    from urllib.parse import quote
+    mod, res, filename, raw_bytes, _ = _load_module_resource_context(module_id, res_index)
+    blob_url = res.get("blob_url")
+    ext = os.path.splitext(filename)[1].lower()
+    if blob_url:
+        if ext in (".ppt", ".pptx", ".doc", ".docx", ".xls", ".xlsx"):
+            encoded = quote(blob_url, safe="")
+            return {
+                "kind": "office",
+                "filename": filename,
+                "embed_url": f"https://view.officeapps.live.com/op/embed.aspx?src={encoded}",
+                "window_url": f"https://view.officeapps.live.com/op/view.aspx?src={encoded}",
+                "download_url": blob_url,
+            }
+        return {"kind": "external", "filename": filename, "window_url": blob_url, "download_url": blob_url}
+
+    if raw_bytes is None:
+        return {"kind": "inline", "filename": filename}
+
+    view_url = f"/api/modules/{module_id}/resource/{res_index}/view"
+    if ext == ".pdf":
+        return {"kind": "pdf", "filename": filename, "view_url": view_url}
+    if ext == ".ipynb":
+        try:
+            cells = _parse_ipynb_cells(raw_bytes)
+            return {"kind": "notebook", "filename": filename, "cells": cells, "view_url": view_url}
+        except Exception:
+            pass
+    if ext in (".py", ".csv", ".txt", ".md", ".json"):
+        text = raw_bytes.decode("utf-8", errors="replace")
+        truncated = False
+        if len(text) > 120000:
+            text = text[:120000]
+            truncated = True
+        return {"kind": "text", "filename": filename, "ext": ext, "text": text, "truncated": truncated, "view_url": view_url}
+    return {"kind": "binary", "filename": filename, "view_url": view_url}
+
+
+@app.get("/api/modules/{module_id}/resource/{res_index}/view")
+def view_module_resource(module_id: int, res_index: int, user: dict = Depends(get_current_user)):
+    """Opens a module resource inline in a new browser window/tab with real file content."""
+    from urllib.parse import quote
+    mod, res, filename, raw_bytes, content_type = _load_module_resource_context(module_id, res_index)
+    blob_url = res.get("blob_url")
+    ext = os.path.splitext(filename)[1].lower()
+    if blob_url:
+        if ext in (".ppt", ".pptx", ".doc", ".docx", ".xls", ".xlsx"):
+            return RedirectResponse(url=f"https://view.officeapps.live.com/op/view.aspx?src={quote(blob_url, safe='')}")
+        return RedirectResponse(url=blob_url)
+
+    if raw_bytes is None:
+        raise HTTPException(status_code=404, detail="Stored file content not found.")
+
+    if ext == ".pdf":
+        return Response(
+            content=raw_bytes,
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'inline; filename="{filename}"'},
+        )
+    if ext == ".ipynb":
+        cells = _parse_ipynb_cells(raw_bytes)
+        subtitle = f"{mod['course_code']} • Week {mod['week_number']}: {mod['title']} ({filename})"
+        return HTMLResponse(content=_render_ipynb_html(res.get("title") or filename, subtitle, cells))
+    if ext in (".py", ".csv", ".txt", ".md", ".json"):
+        return Response(
+            content=raw_bytes,
+            media_type="text/plain; charset=utf-8",
+            headers={"Content-Disposition": f'inline; filename="{filename}"'},
+        )
+    return Response(
+        content=raw_bytes,
+        media_type=content_type or "application/octet-stream",
+        headers={"Content-Disposition": f'inline; filename="{filename}"'},
+    )
+
 # -------------------------------------------------------------
 # 8. ASSIGNMENTS & TEACHER GRADING
 # -------------------------------------------------------------
