@@ -3287,12 +3287,14 @@ def update_profile(req: UpdateProfileRequest, user: dict = Depends(get_current_u
 
 @app.get("/api/timetable")
 def get_timetable(user: dict = Depends(get_current_user)):
-    """Returns real timetable schedule from Neon PostgreSQL (cached in Redis)."""
+    """Returns real timetable schedule from Neon PostgreSQL filtered by program, semester, and section (cached in Redis)."""
     role = user.get("role", "student")
     uid = user["id"]
     sem = user.get("semester") or 5
     sec = (user.get("section") or "A").strip()
-    cache_key = f"timetable:{role}:{uid}:{sem}:{sec}"
+    dept = (user.get("department") or "").lower()
+    prog = "BSRAI" if ("bsrai" in dept or "robot" in dept) else "BSES"
+    cache_key = f"timetable:v2:{role}:{uid}:{prog}:{sem}:{sec}"
     cached = cache_storage.cache_get(cache_key)
     if cached is not None:
         return cached
@@ -3301,24 +3303,26 @@ def get_timetable(user: dict = Depends(get_current_user)):
     cursor = conn.cursor()
     if role == "teacher":
         cursor.execute("""
-            SELECT day, time_slot, course_code, course_title, room, teacher_name, mode, section, semester
+            SELECT day, time_slot, course_code, course_title, room, teacher_name, mode, section, semester, program_code
             FROM timetable_entries
             WHERE teacher_id = ?
-            ORDER BY id ASC
+            ORDER BY time_slot ASC, id ASC
         """, (uid,))
     elif role in ("student", "cr"):
         cursor.execute("""
-            SELECT day, time_slot, course_code, course_title, room, teacher_name, mode, section, semester
+            SELECT day, time_slot, course_code, course_title, room, teacher_name, mode, section, semester, program_code
             FROM timetable_entries
-            WHERE semester = ? AND (UPPER(section) = UPPER(?) OR section LIKE ? OR POSITION('+' IN section) > 0)
-            ORDER BY id ASC
-        """, (sem, sec, f"%{sec}%"))
+            WHERE UPPER(program_code) = UPPER(?)
+              AND semester = ?
+              AND (UPPER(section) = UPPER(?) OR UPPER(section) LIKE UPPER(?))
+            ORDER BY time_slot ASC, id ASC
+        """, (prog, sem, sec, f"%{sec}%"))
     else:
         cursor.execute("""
-            SELECT day, time_slot, course_code, course_title, room, teacher_name, mode, section, semester
+            SELECT day, time_slot, course_code, course_title, room, teacher_name, mode, section, semester, program_code
             FROM timetable_entries
-            ORDER BY semester ASC, id ASC
-            LIMIT 120
+            ORDER BY semester ASC, time_slot ASC, id ASC
+            LIMIT 150
         """)
     rows = [dict(r) for r in cursor.fetchall()]
     conn.close()
