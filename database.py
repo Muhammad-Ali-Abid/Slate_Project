@@ -22,6 +22,7 @@ TABLES_WITH_SERIAL_ID = {
     "admit_card_overrides", "fee_records", "announcements", "complaints",
     "transcripts", "attendance_logs", "module_progress", "faculty_consultations",
     "timetable_entries", "class_signals", "password_resets", "quizzes", "quiz_attempts",
+    "course_grade_schemes", "student_results", "paper_review_applications",
 }
 
 
@@ -512,6 +513,43 @@ def create_schema(conn: PgConnectionWrapper):
         violation_log_json TEXT DEFAULT '[]',
         feedback TEXT DEFAULT '',
         UNIQUE(quiz_id, student_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS course_grade_schemes (
+        id SERIAL PRIMARY KEY,
+        course_id INTEGER UNIQUE NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+        components_json TEXT NOT NULL DEFAULT '[]',
+        updated_by INTEGER REFERENCES users(id),
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS student_results (
+        id SERIAL PRIMARY KEY,
+        student_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        course_id INTEGER NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+        semester INTEGER NOT NULL DEFAULT 5,
+        academic_year TEXT DEFAULT '2026',
+        components_marks_json TEXT NOT NULL DEFAULT '[]',
+        total_percentage REAL NOT NULL DEFAULT 0.0,
+        letter_grade TEXT NOT NULL DEFAULT 'F',
+        gpa_points REAL NOT NULL DEFAULT 0.0,
+        uploaded_by INTEGER REFERENCES users(id),
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(student_id, course_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS paper_review_applications (
+        id SERIAL PRIMARY KEY,
+        student_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        result_id INTEGER NOT NULL REFERENCES student_results(id) ON DELETE CASCADE,
+        course_id INTEGER NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+        semester INTEGER NOT NULL DEFAULT 5,
+        application_text TEXT NOT NULL,
+        reason TEXT DEFAULT '',
+        status TEXT DEFAULT 'Pending HOD Review',
+        hod_remarks TEXT DEFAULT '',
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        reviewed_at TIMESTAMP
     );
     """)
     conn.commit()

@@ -4240,3 +4240,377 @@ def download_quiz_attempt_file(attempt_id: int, user: dict = Depends(get_current
         media_type=persisted["content_type"] or "application/octet-stream",
         headers={"Content-Disposition": f'attachment; filename="{att["file_name"] or persisted["filename"]}"'},
     )
+
+
+# -------------------------------------------------------------
+# 16. WEIGHTED RESULTS UPLOAD, GRADE CALCULATION & PAPER REVIEW
+# -------------------------------------------------------------
+def _calculate_letter_grade_and_gpa(pct: float) -> tuple[str, float]:
+    if pct >= 85.0:
+        return "A", 4.0
+    if pct >= 80.0:
+        return "A-", 3.7
+    if pct >= 75.0:
+        return "B+", 3.3
+    if pct >= 70.0:
+        return "B", 3.0
+    if pct >= 65.0:
+        return "B-", 2.7
+    if pct >= 61.0:
+        return "C+", 2.3
+    if pct >= 58.0:
+        return "C", 2.0
+    if pct >= 55.0:
+        return "C-", 1.7
+    if pct >= 50.0:
+        return "D", 1.0
+    return "F", 0.0
+
+
+class ResultComponentItem(BaseModel):
+    id: str
+    name: str
+    total_marks: float
+    weightage: float
+
+
+class StudentResultMarkItem(BaseModel):
+    student_id: int
+    marks: Dict[str, float]
+
+
+class SaveCourseResultsRequest(BaseModel):
+    academic_year: str = "2026"
+    components: List[ResultComponentItem]
+    student_marks: List[StudentResultMarkItem]
+
+
+class PaperReviewApplyRequest(BaseModel):
+    reason: str = ""
+    application_text: Optional[str] = None
+
+
+class PaperReviewResolveRequest(BaseModel):
+    status: str
+    hod_remarks: str = ""
+
+
+@app.get("/api/results/course/{course_id}")
+def get_course_results_sheet(course_id: int, user: dict = Depends(require_role(["teacher", "hod", "admin"]))):
+    """Returns the assessment weightage scheme and enrolled students' marks for a course."""
+    conn = database.get_db()
+    cursor = conn.cursor()
+    cursor.execute("SELECT id, code, title, semester, credit_hours, teacher_id FROM courses WHERE id = ?", (course_id,))
+    course = cursor.fetchone()
+    if not course:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Course not found.")
+    if user["role"] == "teacher" and course["teacher_id"] != user["id"]:
+        conn.close()
+        raise HTTPException(status_code=403, detail="Unauthorized: You can only manage results for your own courses.")
+
+    cursor.execute("SELECT components_json FROM course_grade_schemes WHERE course_id = ?", (course_id,))
+    scheme_row = cursor.fetchone()
+    if scheme_row:
+        try:
+            components = json.loads(scheme_row["components_json"] or "[]")
+        except Exception:
+            components = []
+    else:
+        components = [
+            {"id": "c1", "name": "Quizzes", "total_marks": 20.0, "weightage": 15.0},
+            {"id": "c2", "name": "Assignments", "total_marks": 20.0, "weightage": 15.0},
+            {"id": "c3", "name": "Midterm Exam", "total_marks": 50.0, "weightage": 30.0},
+            {"id": "c4", "name": "Final Exam", "total_marks": 100.0, "weightage": 40.0},
+        ]
+
+    cursor.execute("""
+        SELECT u.id AS student_id, u.identifier AS roll_no, u.full_name, u.section, u.semester,
+               sr.components_marks_json, sr.total_percentage, sr.letter_grade, sr.gpa_points, sr.academic_year
+        FROM enrollments e
+        JOIN users u ON e.student_id = u.id
+        LEFT JOIN student_results sr ON sr.student_id = u.id AND sr.course_id = e.course_id
+        WHERE e.course_id = ? AND u.role IN ('student', 'cr')
+        ORDER BY u.section ASC, u.full_name ASC
+    """, (course_id,))
+    students = []
+    for row in cursor.fetchall():
+        r = dict(row)
+        marks_map: Dict[str, float] = {}
+        if r.get("components_marks_json"):
+            try:
+                for cm in json.loads(r["components_marks_json"]):
+                    marks_map[str(cm.get("id") or cm.get("name"))] = float(cm.get("obtained", 0.0))
+            except Exception:
+                pass
+        students.append({
+            "student_id": r["student_id"],
+            "roll_no": r["roll_no"],
+            "full_name": r["full_name"],
+            "section": r["section"],
+            "semester": r["semester"],
+            "marks": marks_map,
+            "total_percentage": r["total_percentage"],
+            "letter_grade": r["letter_grade"],
+            "gpa_points": r["gpa_points"],
+            "academic_year": r.get("academic_year") or "2026",
+        })
+    conn.close()
+    return {"course": dict(course), "components": components, "students": students}
+
+
+@app.post("/api/results/course/{course_id}")
+def save_course_results(course_id: int, req: SaveCourseResultsRequest, user: dict = Depends(require_role(["teacher", "hod", "admin"]))):
+    """Validates that component weightages sum to 100%, computes grades/GPA, and saves results."""
+    if not req.components:
+        raise HTTPException(status_code=400, detail="Add at least one assessment component.")
+
+    total_weight = sum(float(c.weightage) for c in req.components)
+    if abs(total_weight - 100.0) > 0.01:
+        raise HTTPException(status_code=400, detail=f"Total weightage must equal 100% (currently {round(total_weight, 2)}%).")
+
+    for c in req.components:
+        if c.total_marks <= 0 or c.weightage <= 0:
+            raise HTTPException(status_code=400, detail=f"Component '{c.name}' must have positive total marks and weightage.")
+
+    conn = database.get_db()
+    cursor = conn.cursor()
+    cursor.execute("SELECT id, code, title, semester, credit_hours, teacher_id FROM courses WHERE id = ?", (course_id,))
+    course = cursor.fetchone()
+    if not course:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Course not found.")
+    if user["role"] == "teacher" and course["teacher_id"] != user["id"]:
+        conn.close()
+        raise HTTPException(status_code=403, detail="Unauthorized: You can only upload results for your own courses.")
+
+    comp_list = [c.model_dump() for c in req.components]
+    cursor.execute("""
+        INSERT INTO course_grade_schemes (course_id, components_json, updated_by, updated_at)
+        VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+        ON CONFLICT (course_id) DO UPDATE SET
+            components_json = EXCLUDED.components_json,
+            updated_by = EXCLUDED.updated_by,
+            updated_at = CURRENT_TIMESTAMP
+    """, (course_id, json.dumps(comp_list), user["id"]))
+
+    saved_count = 0
+    for sm in req.student_marks:
+        breakdown = []
+        weighted_pct = 0.0
+        for c in req.components:
+            obt = float(sm.marks.get(c.id, sm.marks.get(c.name, 0.0)) or 0.0)
+            if obt < 0 or obt > c.total_marks:
+                conn.close()
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Obtained marks ({obt}) for '{c.name}' must be between 0 and {c.total_marks}."
+                )
+            comp_pct = (obt / c.total_marks) * c.weightage
+            weighted_pct += comp_pct
+            breakdown.append({
+                "id": c.id,
+                "name": c.name,
+                "obtained": round(obt, 2),
+                "total": round(c.total_marks, 2),
+                "weightage": round(c.weightage, 2),
+                "weighted_score": round(comp_pct, 2),
+            })
+
+        total_pct = round(weighted_pct, 2)
+        letter_grade, gpa_points = _calculate_letter_grade_and_gpa(total_pct)
+
+        cursor.execute("""
+            INSERT INTO student_results (
+                student_id, course_id, semester, academic_year, components_marks_json,
+                total_percentage, letter_grade, gpa_points, uploaded_by, updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+            ON CONFLICT (student_id, course_id) DO UPDATE SET
+                semester = EXCLUDED.semester,
+                academic_year = EXCLUDED.academic_year,
+                components_marks_json = EXCLUDED.components_marks_json,
+                total_percentage = EXCLUDED.total_percentage,
+                letter_grade = EXCLUDED.letter_grade,
+                gpa_points = EXCLUDED.gpa_points,
+                uploaded_by = EXCLUDED.uploaded_by,
+                updated_at = CURRENT_TIMESTAMP
+        """, (
+            sm.student_id, course_id, course["semester"] or 5, req.academic_year.strip() or "2026",
+            json.dumps(breakdown), total_pct, letter_grade, gpa_points, user["id"]
+        ))
+
+        cursor.execute(
+            "UPDATE enrollments SET grade = ? WHERE student_id = ? AND course_id = ?",
+            (letter_grade, sm.student_id, course_id)
+        )
+        saved_count += 1
+
+    conn.commit()
+    conn.close()
+    cache_storage.cache_invalidate_prefix("courses:")
+    return {"success": True, "saved_count": saved_count, "message": f"Uploaded and calculated grades for {saved_count} student(s) in {course['code']}."}
+
+
+@app.get("/api/results/my")
+def get_my_results(
+    semester: Optional[int] = None,
+    academic_year: Optional[str] = None,
+    user: dict = Depends(require_role(["student", "cr"]))
+):
+    """Returns student's current and previous semester results with SGPA/CGPA and paper review status."""
+    conn = database.get_db()
+    cursor = conn.cursor()
+    cursor.execute("""
+        SELECT sr.*, c.code AS course_code, c.title AS course_title, c.credit_hours,
+               u.full_name AS teacher_name,
+               pr.id AS review_id, pr.status AS review_status, pr.hod_remarks
+        FROM student_results sr
+        JOIN courses c ON sr.course_id = c.id
+        LEFT JOIN users u ON c.teacher_id = u.id
+        LEFT JOIN paper_review_applications pr ON pr.result_id = sr.id AND pr.student_id = sr.student_id
+        WHERE sr.student_id = ?
+        ORDER BY sr.semester DESC, c.code ASC
+    """, (user["id"],))
+    all_rows = [dict(r) for r in cursor.fetchall()]
+    conn.close()
+
+    for r in all_rows:
+        try:
+            r["components"] = json.loads(r.get("components_marks_json") or "[]")
+        except Exception:
+            r["components"] = []
+
+    available_semesters = sorted({int(r["semester"]) for r in all_rows if r.get("semester") is not None})
+    available_years = sorted({str(r["academic_year"]) for r in all_rows if r.get("academic_year")}, reverse=True)
+
+    filtered = all_rows
+    if semester is not None:
+        filtered = [r for r in filtered if int(r["semester"]) == int(semester)]
+    if academic_year and academic_year != "All":
+        filtered = [r for r in filtered if str(r.get("academic_year") or "2026") == str(academic_year)]
+
+    def _calc_gpa(rows_list):
+        tot_ch = sum(float(x.get("credit_hours") or 3) for x in rows_list)
+        if not tot_ch:
+            return 0.0
+        pts = sum(float(x.get("gpa_points") or 0.0) * float(x.get("credit_hours") or 3) for x in rows_list)
+        return round(pts / tot_ch, 2)
+
+    return {
+        "results": filtered,
+        "sgpa": _calc_gpa(filtered),
+        "cgpa": _calc_gpa(all_rows),
+        "available_semesters": available_semesters,
+        "available_years": available_years,
+        "current_semester": user.get("semester") or 5,
+    }
+
+
+@app.post("/api/results/{result_id}/paper-review")
+def submit_paper_review_application(
+    result_id: int,
+    req: PaperReviewApplyRequest,
+    user: dict = Depends(require_role(["student", "cr"]))
+):
+    """Generates and forwards a formal paper review application for a result directly to the HOD."""
+    conn = database.get_db()
+    cursor = conn.cursor()
+    cursor.execute("""
+        SELECT sr.*, c.code AS course_code, c.title AS course_title
+        FROM student_results sr
+        JOIN courses c ON sr.course_id = c.id
+        WHERE sr.id = ? AND sr.student_id = ?
+    """, (result_id, user["id"]))
+    res_row = cursor.fetchone()
+    if not res_row:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Result record not found.")
+
+    cursor.execute("SELECT id, status FROM paper_review_applications WHERE result_id = ? AND student_id = ?", (result_id, user["id"]))
+    existing = cursor.fetchone()
+    if existing:
+        conn.close()
+        raise HTTPException(status_code=400, detail=f"Paper review application already submitted (Status: {existing['status']}).")
+
+    reason = (req.reason or "").strip() or "Requesting re-evaluation and totaling verification of final exam script."
+    app_text = (req.application_text or "").strip() or (
+        f"To,\n"
+        f"The Head of Department (HOD),\n"
+        f"Department of Intelligent Systems\n\n"
+        f"Subject: Formal Application for Paper Review ({res_row['course_code']} - {res_row['course_title']})\n\n"
+        f"Respected Sir,\n\n"
+        f"I, {user['full_name']} (Roll No: {user['identifier']}, Semester {res_row['semester']}, Section {user.get('section', 'A')}), "
+        f"respectfully request a formal review and re-checking of my examination paper for {res_row['course_code']} ({res_row['course_title']}). "
+        f"My recorded score is {res_row['total_percentage']}% (Grade: {res_row['letter_grade']}).\n\n"
+        f"Reason for Review: {reason}\n\n"
+        f"I kindly request your office to forward my script for re-evaluation. Thank you.\n\n"
+        f"Yours obediently,\n"
+        f"{user['full_name']} ({user['identifier']})"
+    )
+
+    cursor.execute("""
+        INSERT INTO paper_review_applications (
+            student_id, result_id, course_id, semester, application_text, reason, status
+        )
+        VALUES (?, ?, ?, ?, ?, ?, 'Pending HOD Review')
+    """, (user["id"], result_id, res_row["course_id"], res_row["semester"], app_text, reason))
+    review_id = cursor.lastrowid
+
+    # Also forward to HOD Inbox (complaints table) for unified HOD visibility
+    cursor.execute("""
+        INSERT INTO complaints (student_id, category, subject, description, status)
+        VALUES (?, 'Paper Review Application', ?, ?, 'Pending HOD Review')
+    """, (user["id"], f"Paper Review: {res_row['course_code']} ({res_row['letter_grade']} / {res_row['total_percentage']}%)", app_text))
+
+    conn.commit()
+    conn.close()
+    return {"success": True, "review_id": review_id, "application_text": app_text, "message": "Paper review application generated and forwarded to the HOD."}
+
+
+@app.get("/api/results/paper-reviews")
+def list_paper_review_applications(user: dict = Depends(get_current_user)):
+    conn = database.get_db()
+    cursor = conn.cursor()
+    if user["role"] in ("hod", "admin"):
+        cursor.execute("""
+            SELECT pr.*, u.identifier AS roll_no, u.full_name AS student_name, u.section,
+                   c.code AS course_code, c.title AS course_title,
+                   sr.total_percentage, sr.letter_grade
+            FROM paper_review_applications pr
+            JOIN users u ON pr.student_id = u.id
+            JOIN courses c ON pr.course_id = c.id
+            JOIN student_results sr ON pr.result_id = sr.id
+            ORDER BY pr.created_at DESC, pr.id DESC
+        """)
+    else:
+        cursor.execute("""
+            SELECT pr.*, c.code AS course_code, c.title AS course_title,
+                   sr.total_percentage, sr.letter_grade
+            FROM paper_review_applications pr
+            JOIN courses c ON pr.course_id = c.id
+            JOIN student_results sr ON pr.result_id = sr.id
+            WHERE pr.student_id = ?
+            ORDER BY pr.created_at DESC, pr.id DESC
+        """, (user["id"],))
+    rows = [dict(r) for r in cursor.fetchall()]
+    conn.close()
+    return rows
+
+
+@app.post("/api/results/paper-reviews/{review_id}/resolve")
+def resolve_paper_review_application(
+    review_id: int,
+    req: PaperReviewResolveRequest,
+    user: dict = Depends(require_role(["hod", "admin"]))
+):
+    conn = database.get_db()
+    cursor = conn.cursor()
+    cursor.execute("""
+        UPDATE paper_review_applications
+        SET status = ?, hod_remarks = ?, reviewed_at = CURRENT_TIMESTAMP
+        WHERE id = ?
+    """, (req.status.strip() or "Approved", req.hod_remarks.strip(), review_id))
+    conn.commit()
+    conn.close()
+    return {"success": True, "message": f"Paper review application marked as '{req.status}'."}

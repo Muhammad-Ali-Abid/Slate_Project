@@ -23,9 +23,12 @@ Slate enforces strict token-based authentication (`Bearer` / `slate_token`) acro
   - Real-time peer signaling, participant roster cleanup on leave, and Enter-to-send classroom chat.
 - **AI Document Integrity Engine (`ai_engine.py`)**: Analyzes `.pdf`, `.docx`, `.doc`, and `.txt` assignment submissions for AI-generated content probability against configurable thresholds.
 - **Scheduled Online Proctored Quizzes**:
-  - Teachers can schedule quizzes with exact open/close windows, duration timers, and multiple formats (**MCQs**, **Short Answer**, **File Upload**, or **Mixed** + optional question paper attachment).
+  - Teachers can upload a quiz PDF so the **AI PDF Pattern Detector** (`parse_quiz_pdf_pattern`) automatically identifies MCQs, Short Answer, File Upload, or Mixed formats, duration, and marks, while giving teachers granular checkboxes to enable/disable every student capability.
   - Students can only attempt quizzes within the scheduled window in a **dedicated fullscreen anti-cheat window** that blocks copy/cut/paste, right-click, `PrintScreen`/`F12`/DevTools/screenshot shortcuts, tracks tab switches, window blur, and fullscreen exits, watermarks the screen, and auto-submits when time expires or maximum strikes are reached.
   - Automatic grading for MCQs and instructor grading + proctoring log review for file/short-answer submissions.
+- **Weighted Result Upload, Auto-Grading & Paper Review Applications**:
+  - Teachers, HODs, and Admins can configure per-course assessment components (Quizzes, Assignments, Midterm, Final Exam, Labs) with total marks and weightages strictly validated to equal **100%**, enter student marks, and automatically compute weighted percentages, letter grades (`A`–`F`), and GPA.
+  - Students can filter current and previous semester results by **Semester** (`1st`–`8th`) and **Year**, view component-wise breakdowns and SGPA/CGPA, and auto-generate a formal **Paper Review Application** forwarded directly to the **HOD** for approval or rejection.
 - **Automated Timetable & PDF Generation**:
   - Program-, semester-, and section-aware timetable (`BSES` / `BSRAI`) with merged time-slot spans.
   - Server-side ReportLab PDF generation for **Admit Cards** and **Academic Transcripts**.

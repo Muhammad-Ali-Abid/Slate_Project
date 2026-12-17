@@ -353,14 +353,14 @@ const app = {
   isRoleViewAllowed(viewId, user) {
     if (!user) return true;
     const isStudentOrCr = user.role === 'student' || user.role === 'cr' || Boolean(user.is_cr);
-    if (['assignments', 'grades', 'enrollment', 'admit-cards', 'transcript', 'fees', 'complaints'].includes(viewId)) {
+    if (['assignments', 'grades', 'results', 'enrollment', 'admit-cards', 'transcript', 'fees', 'complaints'].includes(viewId)) {
       return isStudentOrCr;
     }
     if (viewId === 'hod-complaints' || viewId === 'hod-overrides') return user.role === 'hod';
     if (viewId === 'admin-enrollment' || viewId === 'admin-admit-control') return user.role === 'admin';
     if (viewId === 'admin-credentials') return ['admin', 'hod'].includes(user.role);
     if (viewId === 'teacher-classes') return ['teacher', 'admin'].includes(user.role);
-    if (viewId === 'teacher-grading' || viewId === 'manage-crs') {
+    if (viewId === 'teacher-grading' || viewId === 'manage-crs' || viewId === 'teacher-results') {
       return ['teacher', 'hod', 'admin'].includes(user.role);
     }
     if (viewId === 'cr-desk') return Boolean(user.is_cr);
@@ -596,6 +596,8 @@ const app = {
       'assignments': 'Assignments',
       'quizzes': 'Scheduled Online Quizzes',
       'grades': 'Grades',
+      'results': 'Semester Results',
+      'teacher-results': 'Upload & Manage Results',
       'attendance': 'Attendance',
       'timetable': 'Class Timetable',
       'enrollment': 'Semester Enrollment',
@@ -632,6 +634,8 @@ const app = {
       'assignments': 'courses',
       'quizzes': (this.currentUser?.role === 'teacher' ? 'desk' : 'courses'),
       'grades': 'courses',
+      'results': 'courses',
+      'teacher-results': 'desk',
       'attendance': 'attendance',
       'enrollment': 'records',
       'admit-cards': 'records',
@@ -834,6 +838,12 @@ const app = {
         break;
       case 'grades':
         await this.loadGrades();
+        break;
+      case 'results':
+        await this.loadStudentResults();
+        break;
+      case 'teacher-results':
+        await this.loadTeacherResultsView();
         break;
       case 'attendance':
         await this.loadAttendance();
@@ -6488,6 +6498,464 @@ ${inner}
       if (remaining <= 0) { clearInterval(iv); submitQuiz(true); }
       remaining -= 1;
     }, 1000);
+  },
+
+  // -------------------------------------------------------------
+  // 11. WEIGHTED RESULTS UPLOAD, GRADE CALCULATOR & PAPER REVIEW
+  // -------------------------------------------------------------
+  _computeLetterGradeJS(pct) {
+    if (pct >= 85) return { grade: 'A', gpa: 4.0 };
+    if (pct >= 80) return { grade: 'A-', gpa: 3.7 };
+    if (pct >= 75) return { grade: 'B+', gpa: 3.3 };
+    if (pct >= 70) return { grade: 'B', gpa: 3.0 };
+    if (pct >= 65) return { grade: 'B-', gpa: 2.7 };
+    if (pct >= 61) return { grade: 'C+', gpa: 2.3 };
+    if (pct >= 58) return { grade: 'C', gpa: 2.0 };
+    if (pct >= 55) return { grade: 'C-', gpa: 1.7 };
+    if (pct >= 50) return { grade: 'D', gpa: 1.0 };
+    return { grade: 'F', gpa: 0.0 };
+  },
+
+  async loadStudentResults() {
+    const sem = document.getElementById('results-semester-filter')?.value || '';
+    const yr = document.getElementById('results-year-filter')?.value || 'All';
+    const params = new URLSearchParams();
+    if (sem) params.set('semester', sem);
+    if (yr && yr !== 'All') params.set('academic_year', yr);
+    const qs = params.toString();
+
+    const container = document.getElementById('student-results-container');
+    if (!container) return;
+    container.innerHTML = `<div class="card" style="padding:24px;text-align:center;color:var(--secondary);">Loading semester results...</div>`;
+
+    try {
+      const res = await fetch(`/api/results/my${qs ? '?' + qs : ''}`);
+      if (!res.ok) {
+        container.innerHTML = `<div class="card" style="padding:24px;color:var(--danger);">Unable to load results.</div>`;
+        return;
+      }
+      const data = await res.json();
+      const results = data.results || [];
+      this.studentResultsCache = results;
+
+      document.getElementById('results-sgpa-val').textContent = (data.sgpa ?? 0).toFixed(2);
+      document.getElementById('results-cgpa-val').textContent = (data.cgpa ?? 0).toFixed(2);
+      document.getElementById('results-count-val').textContent = String(results.length);
+
+      if (!results.length) {
+        container.innerHTML = `
+          <div class="card" style="padding: 36px; text-align: center;">
+            <i data-lucide="graduation-cap" style="width:36px;height:36px;color:var(--secondary);margin-bottom:10px;"></i>
+            <h4>No Published Results Found</h4>
+            <p class="text-secondary" style="font-size: 13px; margin-top: 6px;">No results have been uploaded for the selected semester/year yet.</p>
+          </div>
+        `;
+        if (window.lucide) lucide.createIcons();
+        return;
+      }
+
+      container.innerHTML = results.map(r => {
+        const comps = r.components || [];
+        const gradeBadgeCls = r.letter_grade === 'F' ? 'badge-danger' : (['A', 'A-', 'B+'].includes(r.letter_grade) ? 'badge-success' : 'badge-primary');
+        const reviewBtn = r.review_id
+          ? `<span class="badge ${r.review_status === 'Approved' ? 'badge-success' : (r.review_status === 'Rejected' ? 'badge-danger' : 'badge-warning')}">Paper Review: ${this.escapeHtml(r.review_status)}${r.hod_remarks ? ' — ' + this.escapeHtml(r.hod_remarks) : ''}</span>`
+          : `<button type="button" class="btn btn-secondary" style="padding:6px 12px;font-size:12px;" onclick="app.openPaperReviewModal(${r.id})"><i data-lucide="file-pen" style="width:14px;height:14px;"></i><span>Apply for Paper Review</span></button>`;
+
+        return `
+          <div class="card" style="padding: 18px;">
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:12px;">
+              <div>
+                <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:4px;">
+                  <span class="badge badge-primary">${this.escapeHtml(r.course_code)}</span>
+                  <span class="badge badge-secondary">Semester ${r.semester} &bull; ${this.escapeHtml(r.academic_year || '2026')}</span>
+                  <span class="text-caption">${r.credit_hours || 3} CH</span>
+                </div>
+                <h3 style="font-size:16px;margin:0;">${this.escapeHtml(r.course_title)}</h3>
+                <div style="font-size:12px;color:var(--secondary);margin-top:2px;">Instructor: ${this.escapeHtml(r.teacher_name || 'Faculty')}</div>
+              </div>
+              <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                <div style="text-align:right;">
+                  <div style="font-size:18px;font-weight:700;color:#0F172A;">${Number(r.total_percentage).toFixed(2)}%</div>
+                  <div style="font-size:11.5px;color:var(--secondary);">GPA: ${Number(r.gpa_points).toFixed(2)}</div>
+                </div>
+                <span class="badge ${gradeBadgeCls}" style="font-size:15px;padding:6px 12px;">${this.escapeHtml(r.letter_grade)}</span>
+              </div>
+            </div>
+
+            ${comps.length ? `
+              <div class="data-table-container" style="margin-bottom:12px;">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Assessment Component</th>
+                      <th>Obtained Marks</th>
+                      <th>Total Marks</th>
+                      <th>Weightage (%)</th>
+                      <th>Weighted Score</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${comps.map(c => `
+                      <tr>
+                        <td><strong>${this.escapeHtml(c.name)}</strong></td>
+                        <td>${c.obtained}</td>
+                        <td>${c.total}</td>
+                        <td>${c.weightage}%</td>
+                        <td><strong>${c.weighted_score}%</strong></td>
+                      </tr>
+                    `).join('')}
+                  </tbody>
+                </table>
+              </div>
+            ` : ''}
+
+            <div style="display:flex;justify-content:flex-end;align-items:center;">
+              ${reviewBtn}
+            </div>
+          </div>
+        `;
+      }).join('');
+      if (window.lucide) lucide.createIcons();
+    } catch {
+      container.innerHTML = `<div class="card" style="padding:24px;color:var(--danger);">Failed to load semester results.</div>`;
+    }
+  },
+
+  openPaperReviewModal(resultId) {
+    const r = (this.studentResultsCache || []).find(x => x.id === resultId);
+    if (!r) return;
+    this.activePaperReviewResult = r;
+    document.getElementById('paper-review-course-label').textContent = `${r.course_code} — ${r.course_title} (Grade: ${r.letter_grade}, ${r.total_percentage}%)`;
+    document.getElementById('paper-review-reason').value = 'Requesting totaling verification and re-evaluation of my final paper.';
+    this.updateGeneratedPaperReviewLetter();
+    document.getElementById('modal-paper-review').style.display = 'flex';
+  },
+
+  updateGeneratedPaperReviewLetter() {
+    const r = this.activePaperReviewResult;
+    const u = this.currentUser;
+    if (!r || !u) return;
+    const reason = document.getElementById('paper-review-reason')?.value.trim() || 'Requesting re-checking of paper.';
+    document.getElementById('paper-review-letter').value =
+      `To,\nThe Head of Department (HOD),\nDepartment of Intelligent Systems\n\n` +
+      `Subject: Formal Application for Paper Review (${r.course_code} - ${r.course_title})\n\n` +
+      `Respected Sir,\n\n` +
+      `I, ${u.full_name} (Roll No: ${u.identifier}, Semester ${r.semester}, Section ${u.section || 'A'}), ` +
+      `respectfully request a formal review and re-checking of my examination script for ${r.course_code} (${r.course_title}). ` +
+      `My recorded score is ${r.total_percentage}% (Grade: ${r.letter_grade}).\n\n` +
+      `Reason for Review: ${reason}\n\n` +
+      `I kindly request your office to forward my script for re-evaluation. Thank you.\n\n` +
+      `Yours obediently,\n${u.full_name} (${u.identifier})`;
+  },
+
+  async submitPaperReview(e) {
+    e.preventDefault();
+    const r = this.activePaperReviewResult;
+    if (!r) return;
+    const reason = document.getElementById('paper-review-reason').value.trim();
+    const application_text = document.getElementById('paper-review-letter').value.trim();
+    try {
+      const res = await fetch(`/api/results/${r.id}/paper-review`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason, application_text })
+      });
+      const data = await res.json();
+      if (res.ok) {
+        this.showToast(data.message, 'success');
+        this.closeModal('modal-paper-review');
+        await this.loadStudentResults();
+      } else {
+        this.showToast(data.detail || 'Failed to submit application.', 'error');
+      }
+    } catch {
+      this.showToast('Failed to submit paper review application.', 'error');
+    }
+  },
+
+  async loadTeacherResultsView() {
+    if (!this.courses || !this.courses.length) {
+      const cRes = await fetch('/api/courses');
+      if (cRes.ok) this.courses = await cRes.json();
+    }
+    const sel = document.getElementById('res-upload-course');
+    if (sel) {
+      const prevVal = sel.value;
+      sel.innerHTML = (this.courses || []).map(c => `<option value="${c.id}">${this.escapeHtml(c.code)} — ${this.escapeHtml(c.title)} (Sem ${c.semester})</option>`).join('');
+      if (prevVal && (this.courses || []).some(c => String(c.id) === String(prevVal))) sel.value = prevVal;
+    }
+    await this.loadResultUploadSheet();
+    const hodCard = document.getElementById('hod-paper-reviews-card');
+    if (hodCard) {
+      const isHodOrAdmin = ['hod', 'admin'].includes(this.currentUser?.role);
+      hodCard.style.display = isHodOrAdmin ? 'block' : 'none';
+      if (isHodOrAdmin) await this.loadHodPaperReviews();
+    }
+  },
+
+  async loadResultUploadSheet() {
+    const courseId = document.getElementById('res-upload-course')?.value;
+    if (!courseId) return;
+    const tbody = document.getElementById('res-marks-tbody');
+    if (tbody) tbody.innerHTML = `<tr><td colspan="6" style="text-align:center;padding:20px;color:var(--secondary);">Loading enrolled students...</td></tr>`;
+
+    try {
+      const res = await fetch(`/api/results/course/${courseId}`);
+      if (!res.ok) {
+        if (tbody) tbody.innerHTML = `<tr><td colspan="6" style="text-align:center;padding:20px;color:var(--danger);">Unable to load course grading sheet.</td></tr>`;
+        return;
+      }
+      const data = await res.json();
+      this.activeResultSheet = {
+        course: data.course,
+        components: data.components || [],
+        students: data.students || []
+      };
+      this.renderResultComponents();
+      this.renderResultMarksTable();
+    } catch {
+      if (tbody) tbody.innerHTML = `<tr><td colspan="6" style="text-align:center;padding:20px;color:var(--danger);">Failed to load grading sheet.</td></tr>`;
+    }
+  },
+
+  renderResultComponents() {
+    const list = document.getElementById('res-components-list');
+    const badge = document.getElementById('res-weightage-status-badge');
+    const comps = this.activeResultSheet?.components || [];
+    const totalW = comps.reduce((acc, c) => acc + (parseFloat(c.weightage) || 0), 0);
+    const is100 = Math.abs(totalW - 100) < 0.01;
+
+    if (badge) {
+      badge.className = `badge ${is100 ? 'badge-success' : 'badge-danger'}`;
+      badge.textContent = `Total Weightage: ${totalW.toFixed(1)}% / 100%${is100 ? ' (Valid)' : ' — Must equal 100%'}`;
+    }
+    if (!list) return;
+    list.innerHTML = comps.map((c, idx) => `
+      <div style="display:grid;grid-template-columns:2fr 1fr 1fr auto;gap:10px;align-items:center;background:#F8FAFC;padding:10px 12px;border:1px solid var(--border-color);border-radius:8px;">
+        <div>
+          <label style="font-size:11px;color:var(--secondary);">Component Name</label>
+          <input type="text" class="form-input" value="${this.escapeHtml(c.name)}" onchange="app.updateResultSchemeField(${idx}, 'name', this.value)">
+        </div>
+        <div>
+          <label style="font-size:11px;color:var(--secondary);">Total Marks</label>
+          <input type="number" min="1" step="0.5" class="form-input" value="${c.total_marks}" onchange="app.updateResultSchemeField(${idx}, 'total_marks', parseFloat(this.value))">
+        </div>
+        <div>
+          <label style="font-size:11px;color:var(--secondary);">Weightage (%)</label>
+          <input type="number" min="1" max="100" step="0.5" class="form-input" value="${c.weightage}" oninput="app.updateResultSchemeField(${idx}, 'weightage', parseFloat(this.value))">
+        </div>
+        <div style="padding-top:16px;">
+          <button type="button" class="btn btn-danger" style="padding:6px 10px;font-size:12px;" onclick="app.removeResultComponentRow(${idx})">Remove</button>
+        </div>
+      </div>
+    `).join('');
+  },
+
+  addResultComponentRow() {
+    if (!this.activeResultSheet) return;
+    const idx = this.activeResultSheet.components.length + 1;
+    this.activeResultSheet.components.push({
+      id: `c_${Date.now()}_${idx}`,
+      name: `Component ${idx}`,
+      total_marks: 20,
+      weightage: 0
+    });
+    this.renderResultComponents();
+    this.renderResultMarksTable();
+  },
+
+  removeResultComponentRow(idx) {
+    if (!this.activeResultSheet || this.activeResultSheet.components.length <= 1) {
+      this.showToast('At least one assessment component is required.', 'warning');
+      return;
+    }
+    this.activeResultSheet.components.splice(idx, 1);
+    this.renderResultComponents();
+    this.renderResultMarksTable();
+  },
+
+  updateResultSchemeField(idx, field, val) {
+    if (!this.activeResultSheet) return;
+    const comp = this.activeResultSheet.components[idx];
+    if (!comp) return;
+    comp[field] = field === 'name' ? val : (Number.isNaN(val) ? 0 : val);
+    this.renderResultComponents();
+    this.renderResultMarksTable();
+  },
+
+  renderResultMarksTable() {
+    const sheet = this.activeResultSheet;
+    if (!sheet) return;
+    const comps = sheet.components;
+    const students = sheet.students;
+    const thead = document.getElementById('res-marks-thead');
+    const tbody = document.getElementById('res-marks-tbody');
+    const cntBadge = document.getElementById('res-students-count-badge');
+    if (cntBadge) cntBadge.textContent = `${students.length} Enrolled Student${students.length === 1 ? '' : 's'}`;
+
+    thead.innerHTML = `
+      <tr>
+        <th>Roll No &amp; Student</th>
+        <th>Sec</th>
+        ${comps.map(c => `<th>${this.escapeHtml(c.name)}<div style="font-size:10.5px;font-weight:400;color:var(--secondary);">/${c.total_marks} (${c.weightage}%)</div></th>`).join('')}
+        <th>Calculated %</th>
+        <th>Auto Grade (GPA)</th>
+      </tr>
+    `;
+
+    if (!students.length) {
+      tbody.innerHTML = `<tr><td colspan="${comps.length + 4}" style="text-align:center;padding:24px;color:var(--secondary);">No students enrolled in this course.</td></tr>`;
+      return;
+    }
+
+    const grouped = {};
+    students.forEach(st => {
+      const sec = (st.section || 'A').toUpperCase();
+      if (!grouped[sec]) grouped[sec] = [];
+      grouped[sec].push(st);
+    });
+
+    tbody.innerHTML = Object.keys(grouped).sort().map(sec => {
+      const groupRows = grouped[sec];
+      const hdr = `
+        <tr style="background:#F1F5F9;border-top:2px solid #CBD5E1;">
+          <td colspan="${comps.length + 4}" style="padding:8px 14px;font-weight:700;font-size:13px;">Section ${this.escapeHtml(sec)} (${groupRows.length} Students)</td>
+        </tr>
+      `;
+      const rows = groupRows.map(st => {
+        let pct = 0;
+        comps.forEach(c => {
+          const obt = parseFloat(st.marks?.[c.id] ?? st.marks?.[c.name] ?? 0) || 0;
+          if (c.total_marks > 0) pct += (obt / c.total_marks) * c.weightage;
+        });
+        const calc = this._computeLetterGradeJS(pct);
+        return `
+          <tr>
+            <td><strong>${this.escapeHtml(st.roll_no)}</strong><div style="font-size:12px;">${this.escapeHtml(st.full_name)}</div></td>
+            <td><span class="badge badge-secondary">Sec ${this.escapeHtml(st.section)}</span></td>
+            ${comps.map(c => {
+              const val = st.marks?.[c.id] ?? st.marks?.[c.name] ?? '';
+              return `<td><input type="number" min="0" max="${c.total_marks}" step="0.5" class="form-input" style="width:76px;padding:5px 7px;" value="${val}" oninput="app.recomputeResultRowPreview(${st.student_id}, '${this.escapeHtml(c.id)}', this.value)"></td>`;
+            }).join('')}
+            <td id="res-pct-${st.student_id}"><strong>${pct.toFixed(2)}%</strong></td>
+            <td id="res-grade-${st.student_id}"><span class="badge ${calc.grade === 'F' ? 'badge-danger' : 'badge-success'}">${calc.grade} (${calc.gpa.toFixed(1)})</span></td>
+          </tr>
+        `;
+      }).join('');
+      return hdr + rows;
+    }).join('');
+  },
+
+  recomputeResultRowPreview(studentId, compId, rawVal) {
+    const sheet = this.activeResultSheet;
+    if (!sheet) return;
+    const st = sheet.students.find(s => s.student_id === studentId);
+    if (!st) return;
+    if (!st.marks) st.marks = {};
+    st.marks[compId] = parseFloat(rawVal) || 0;
+
+    let pct = 0;
+    sheet.components.forEach(c => {
+      const obt = parseFloat(st.marks[c.id] ?? st.marks[c.name] ?? 0) || 0;
+      if (c.total_marks > 0) pct += (obt / c.total_marks) * c.weightage;
+    });
+    const calc = this._computeLetterGradeJS(pct);
+    const pctEl = document.getElementById(`res-pct-${studentId}`);
+    const grdEl = document.getElementById(`res-grade-${studentId}`);
+    if (pctEl) pctEl.innerHTML = `<strong>${pct.toFixed(2)}%</strong>`;
+    if (grdEl) grdEl.innerHTML = `<span class="badge ${calc.grade === 'F' ? 'badge-danger' : 'badge-success'}">${calc.grade} (${calc.gpa.toFixed(1)})</span>`;
+  },
+
+  async saveCourseResults() {
+    const sheet = this.activeResultSheet;
+    if (!sheet) return;
+    const totalW = sheet.components.reduce((acc, c) => acc + (parseFloat(c.weightage) || 0), 0);
+    if (Math.abs(totalW - 100) > 0.01) {
+      this.showToast(`Total weightage must equal 100% (currently ${totalW.toFixed(1)}%).`, 'error');
+      return;
+    }
+    const academic_year = document.getElementById('res-upload-year')?.value.trim() || '2026';
+    const payload = {
+      academic_year,
+      components: sheet.components.map(c => ({
+        id: String(c.id),
+        name: String(c.name).trim() || 'Component',
+        total_marks: parseFloat(c.total_marks) || 10,
+        weightage: parseFloat(c.weightage) || 0
+      })),
+      student_marks: sheet.students.map(st => ({
+        student_id: st.student_id,
+        marks: st.marks || {}
+      }))
+    };
+
+    try {
+      const res = await fetch(`/api/results/course/${sheet.course.id}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      if (res.ok) {
+        this.showToast(data.message, 'success');
+        await this.loadResultUploadSheet();
+      } else {
+        this.showToast(data.detail || 'Failed to upload results.', 'error');
+      }
+    } catch {
+      this.showToast('Failed to upload results.', 'error');
+    }
+  },
+
+  async loadHodPaperReviews() {
+    const list = document.getElementById('hod-paper-reviews-list');
+    const cnt = document.getElementById('hod-paper-reviews-count');
+    if (!list) return;
+    try {
+      const res = await fetch('/api/results/paper-reviews');
+      const rows = res.ok ? await res.json() : [];
+      if (cnt) cnt.textContent = `${rows.length} Application${rows.length === 1 ? '' : 's'}`;
+      if (!rows.length) {
+        list.innerHTML = `<p class="text-secondary" style="font-size:13px;">No paper review applications submitted yet.</p>`;
+        return;
+      }
+      list.innerHTML = rows.map(pr => `
+        <div style="border:1px solid var(--border-color);border-radius:8px;padding:14px;background:#FAFCFE;">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
+            <div>
+              <strong>${this.escapeHtml(pr.student_name)} (${this.escapeHtml(pr.roll_no)})</strong>
+              <span class="badge badge-primary" style="margin-left:6px;">${this.escapeHtml(pr.course_code)} &bull; ${pr.total_percentage}% (${this.escapeHtml(pr.letter_grade)})</span>
+            </div>
+            <span class="badge ${pr.status === 'Approved' ? 'badge-success' : (pr.status === 'Rejected' ? 'badge-danger' : 'badge-warning')}">${this.escapeHtml(pr.status)}</span>
+          </div>
+          <pre style="white-space:pre-wrap;font-family:inherit;font-size:12.5px;background:#fff;border:1px solid var(--border-subtle);padding:10px;border-radius:6px;margin-bottom:10px;">${this.escapeHtml(pr.application_text)}</pre>
+          ${pr.status === 'Pending HOD Review' ? `
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+              <input type="text" id="pr-remarks-${pr.id}" class="form-input" style="flex:1;min-width:200px;" placeholder="HOD remarks (e.g. Forwarded to exam controller)">
+              <button type="button" class="btn btn-accent" style="padding:6px 12px;font-size:12px;" onclick="app.resolvePaperReview(${pr.id}, 'Approved')">Approve Review</button>
+              <button type="button" class="btn btn-danger" style="padding:6px 12px;font-size:12px;" onclick="app.resolvePaperReview(${pr.id}, 'Rejected')">Reject</button>
+            </div>
+          ` : `<div style="font-size:12px;color:var(--secondary);"><strong>HOD Remarks:</strong> ${this.escapeHtml(pr.hod_remarks || '—')}</div>`}
+        </div>
+      `).join('');
+    } catch {
+      list.innerHTML = `<p style="color:var(--danger);">Failed to load paper review applications.</p>`;
+    }
+  },
+
+  async resolvePaperReview(reviewId, status) {
+    const remarks = document.getElementById(`pr-remarks-${reviewId}`)?.value.trim() || '';
+    const res = await fetch(`/api/results/paper-reviews/${reviewId}/resolve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status, hod_remarks: remarks })
+    });
+    if (res.ok) {
+      this.showToast(`Paper review ${status}.`, 'success');
+      await this.loadHodPaperReviews();
+    } else {
+      this.showToast('Failed to update paper review.', 'error');
+    }
   }
 };
 

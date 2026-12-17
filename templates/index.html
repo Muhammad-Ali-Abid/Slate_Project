@@ -189,6 +189,10 @@
             <i data-lucide="award"></i>
             <span>Grades</span>
           </a>
+          <a class="nav-item" id="nav-student-results" data-view="results">
+            <i data-lucide="graduation-cap"></i>
+            <span>Semester Results</span>
+          </a>
         </div>
 
         <!-- Category: Attendance -->
@@ -264,6 +268,10 @@
               <i data-lucide="clipboard-check"></i>
               <span>Schedule &amp; Grade Quizzes</span>
             </a>
+            <a class="nav-item" data-view="teacher-results">
+              <i data-lucide="calculator"></i>
+              <span>Upload Results</span>
+            </a>
             <a class="nav-item" data-view="manage-crs">
               <i data-lucide="user-check"></i>
               <span>Enrolled Students &amp; CRs</span>
@@ -279,6 +287,10 @@
             <a class="nav-item" data-view="hod-complaints">
               <i data-lucide="inbox"></i>
               <span>Complaint Inbox</span>
+            </a>
+            <a class="nav-item" data-view="teacher-results">
+              <i data-lucide="calculator"></i>
+              <span>Results &amp; Paper Reviews</span>
             </a>
             <a class="nav-item" data-view="manage-crs">
               <i data-lucide="user-check"></i>
@@ -299,6 +311,10 @@
             <a class="nav-item" data-view="admin-admit-control">
               <i data-lucide="file-check-2"></i>
               <span>Admit Card Issuance</span>
+            </a>
+            <a class="nav-item" data-view="teacher-results">
+              <i data-lucide="calculator"></i>
+              <span>Upload &amp; Manage Results</span>
             </a>
             <a class="nav-item" data-view="manage-crs">
               <i data-lucide="user-check"></i>
@@ -1365,6 +1381,104 @@
         <div id="quizzes-list-container" style="display: flex; flex-direction: column; gap: 16px;"></div>
       </section>
 
+      <!-- VIEW: STUDENT RESULTS & PAPER REVIEW APPLICATION -->
+      <section id="view-results" class="page-view" style="display: none;">
+        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px; flex-wrap: wrap; gap: 12px;">
+          <div>
+            <h2>Semester Results &amp; Academic Standing</h2>
+            <p class="text-secondary" style="font-size: 13px;">Filter by semester or year to inspect component-wise marks, calculated grades, and submit a Paper Review application to the HOD.</p>
+          </div>
+          <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
+            <select id="results-semester-filter" class="form-select" style="min-width: 170px;" onchange="app.loadStudentResults()">
+              <option value="">All Semesters</option>
+              <option value="1">1st Semester</option>
+              <option value="2">2nd Semester</option>
+              <option value="3">3rd Semester</option>
+              <option value="4">4th Semester</option>
+              <option value="5">5th Semester</option>
+              <option value="6">6th Semester</option>
+              <option value="7">7th Semester</option>
+              <option value="8">8th Semester</option>
+            </select>
+            <select id="results-year-filter" class="form-select" style="min-width: 130px;" onchange="app.loadStudentResults()">
+              <option value="All">All Years</option>
+              <option value="2026">2026</option>
+              <option value="2025">2025</option>
+              <option value="2024">2024</option>
+            </select>
+          </div>
+        </div>
+
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; margin-bottom: 20px;">
+          <div class="card" style="padding: 16px;">
+            <div class="text-caption">Filtered Semester GPA (SGPA)</div>
+            <div id="results-sgpa-val" style="font-size: 24px; font-weight: 700; color: var(--primary); margin-top: 4px;">0.00</div>
+          </div>
+          <div class="card" style="padding: 16px;">
+            <div class="text-caption">Cumulative GPA (CGPA)</div>
+            <div id="results-cgpa-val" style="font-size: 24px; font-weight: 700; color: var(--accent); margin-top: 4px;">0.00</div>
+          </div>
+          <div class="card" style="padding: 16px;">
+            <div class="text-caption">Published Subjects</div>
+            <div id="results-count-val" style="font-size: 24px; font-weight: 700; color: #0F172A; margin-top: 4px;">0</div>
+          </div>
+        </div>
+
+        <div id="student-results-container" style="display: flex; flex-direction: column; gap: 16px;"></div>
+      </section>
+
+      <!-- VIEW: TEACHER / HOD / ADMIN RESULT UPLOAD & PAPER REVIEW MANAGEMENT -->
+      <section id="view-teacher-results" class="page-view" style="display: none;">
+        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px; flex-wrap: wrap; gap: 12px;">
+          <div>
+            <h2>Upload Results &amp; Weighted Grade Calculator</h2>
+            <p class="text-secondary" style="font-size: 13px;">Configure assessment components totaling exactly 100%, enter student marks, and let Slate auto-calculate percentages, grades, and GPA.</p>
+          </div>
+          <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
+            <select id="res-upload-course" class="form-select" style="min-width: 250px;" onchange="app.loadResultUploadSheet()"></select>
+            <input type="text" id="res-upload-year" class="form-input" value="2026" style="width: 90px;" placeholder="Year">
+          </div>
+        </div>
+
+        <div class="card" style="margin-bottom: 20px;">
+          <div class="card-header" style="flex-wrap: wrap; gap: 10px;">
+            <div>
+              <h3>Assessment Weightage Scheme</h3>
+              <span id="res-weightage-status-badge" class="badge badge-success">Total Weightage: 100% / 100%</span>
+            </div>
+            <button type="button" class="btn btn-secondary" style="padding: 6px 12px; font-size: 12.5px;" onclick="app.addResultComponentRow()">+ Add Component</button>
+          </div>
+          <div id="res-components-list" style="display: flex; flex-direction: column; gap: 10px; padding: 14px;"></div>
+        </div>
+
+        <div class="card" style="margin-bottom: 20px;">
+          <div class="card-header" style="flex-wrap: wrap; gap: 10px;">
+            <div>
+              <h3>Student Marks &amp; Auto-Calculated Grades</h3>
+              <span id="res-students-count-badge" class="badge badge-primary">0 Students</span>
+            </div>
+            <button type="button" id="btn-save-course-results" class="btn btn-primary" onclick="app.saveCourseResults()">
+              <i data-lucide="upload-cloud"></i>
+              <span>Upload &amp; Calculate Grades</span>
+            </button>
+          </div>
+          <div class="data-table-container" style="border: none;">
+            <table class="data-table">
+              <thead id="res-marks-thead"></thead>
+              <tbody id="res-marks-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div id="hod-paper-reviews-card" class="card" style="display: none;">
+          <div class="card-header">
+            <h3>HOD Paper Review Applications Inbox</h3>
+            <span id="hod-paper-reviews-count" class="badge badge-warning">0 Applications</span>
+          </div>
+          <div id="hod-paper-reviews-list" style="padding: 16px; display: flex; flex-direction: column; gap: 12px;"></div>
+        </div>
+      </section>
+
     </main>
   </div>
 </div>
@@ -2303,6 +2417,35 @@
     <div id="quiz-subs-body" class="modal-body" style="max-height: 75vh; overflow-y: auto;"></div>
     <div class="modal-footer">
       <button type="button" class="btn btn-secondary" onclick="app.closeModal('modal-quiz-submissions')">Close</button>
+    </div>
+  </div>
+</div>
+
+<!-- PAPER REVIEW APPLICATION MODAL (STUDENT -> HOD) -->
+<div id="modal-paper-review" class="modal-overlay" style="display: none;">
+  <div class="modal-content" style="max-width: 640px;">
+    <div class="modal-header">
+      <div>
+        <h3 style="font-size: 16.5px;">Apply for Paper Review (Forward to HOD)</h3>
+        <p id="paper-review-course-label" class="text-caption"></p>
+      </div>
+      <button class="btn btn-secondary" style="padding: 4px 8px; border: none;" onclick="app.closeModal('modal-paper-review')">✕</button>
+    </div>
+    <div class="modal-body">
+      <form id="paper-review-form" onsubmit="app.submitPaperReview(event)">
+        <div class="form-group">
+          <label class="form-label">Reason for Review</label>
+          <input type="text" id="paper-review-reason" class="form-input" placeholder="e.g. Requesting totaling verification and Q3 re-checking" oninput="app.updateGeneratedPaperReviewLetter()" required>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Auto-Generated Formal Application to HOD</label>
+          <textarea id="paper-review-letter" class="form-textarea" rows="10" required style="font-family: inherit; line-height: 1.55;"></textarea>
+        </div>
+        <div style="display: flex; justify-content: flex-end; gap: 10px;">
+          <button type="button" class="btn btn-secondary" onclick="app.closeModal('modal-paper-review')">Cancel</button>
+          <button type="submit" class="btn btn-primary">Forward Application to HOD</button>
+        </div>
+      </form>
     </div>
   </div>
 </div>
