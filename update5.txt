@@ -1,2 +1,0 @@
-The documents in my course modules should be downloadable and the also make sure that when the teacher ends the virtual class it should be unavailable for all the persons.
-Also add a section i which teacher and hod can mark the students attendance and only hod has the access to edit the uploaded attendance.

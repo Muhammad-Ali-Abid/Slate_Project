@@ -23,7 +23,7 @@ Slate enforces strict token-based authentication (`Bearer` / `slate_token`) acro
   - Real-time peer signaling, participant roster cleanup on leave, and Enter-to-send classroom chat.
 - **AI Document Integrity Engine (`ai_engine.py`)**: Analyzes `.pdf`, `.docx`, `.doc`, and `.txt` assignment submissions for AI-generated content probability against configurable thresholds.
 - **Scheduled Online Proctored Quizzes**:
-  - Teachers can upload a quiz PDF so the **AI PDF Pattern Detector** (`parse_quiz_pdf_pattern`) automatically identifies MCQs, Short Answer, File Upload, or Mixed formats, duration, and marks, while giving teachers granular checkboxes to enable/disable every student capability.
+  - Teachers can schedule timed quizzes in **MCQs**, **Short Answer**, **File Upload**, or **Mixed** formats (with optional question paper attachment) and granular checkboxes to control exactly which student capabilities are enabled (MCQs, short answers, optional/mandatory file upload, question shuffling, instant score display, and paper viewing).
   - Students can only attempt quizzes within the scheduled window in a **dedicated fullscreen anti-cheat window** that blocks copy/cut/paste, right-click, `PrintScreen`/`F12`/DevTools/screenshot shortcuts, tracks tab switches, window blur, and fullscreen exits, watermarks the screen, and auto-submits when time expires or maximum strikes are reached.
   - Automatic grading for MCQs and instructor grading + proctoring log review for file/short-answer submissions.
 - **Weighted Result Upload, Auto-Grading & Paper Review Applications**:
@@ -42,10 +42,14 @@ Slate enforces strict token-based authentication (`Bearer` / `slate_token`) acro
 
 ## Architecture & Project Structure
 
+A compilable LaTeX/TikZ system architecture diagram is included at [`docs/slate_architecture.tex`](docs/slate_architecture.tex).
+
 ```text
 Project/
 ├── api/
 │   └── index.py            # Vercel serverless FastAPI entrypoint
+├── docs/
+│   └── slate_architecture.tex # TikZ system architecture diagram
 ├── static/
 │   ├── css/
 │   │   └── styles.css      # Dual-tier sidebar, modals, tables, and responsive UI styles

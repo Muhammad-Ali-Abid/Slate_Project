@@ -5892,10 +5892,6 @@ const app = {
     document.getElementById('quiz-end-time').value = fmt(end);
 
     document.getElementById('quiz-questions-builder-list').innerHTML = '';
-    const aiStatus = document.getElementById('quiz-ai-status');
-    if (aiStatus) { aiStatus.style.display = 'none'; aiStatus.textContent = ''; }
-    const aiInput = document.getElementById('quiz-ai-pdf-input');
-    if (aiInput) aiInput.value = '';
     this.addQuizQuestionRow('mcq');
     this.onQuizTypeChange();
     document.getElementById('modal-create-quiz').style.display = 'flex';
@@ -5908,67 +5904,6 @@ const app = {
     if (req && up) {
       req.disabled = !up.checked;
       if (!up.checked) req.checked = false;
-    }
-  },
-
-  async analyzeQuizPdf() {
-    const fileInput = document.getElementById('quiz-ai-pdf-input');
-    const statusEl = document.getElementById('quiz-ai-status');
-    if (!fileInput || !fileInput.files || !fileInput.files[0]) {
-      this.showToast('Select a quiz PDF file first.', 'warning');
-      return;
-    }
-    const pdfFile = fileInput.files[0];
-    if (statusEl) {
-      statusEl.style.display = 'block';
-      statusEl.textContent = `Analyzing "${pdfFile.name}" and detecting quiz pattern...`;
-    }
-    const fd = new FormData();
-    fd.append('file', pdfFile);
-    try {
-      const res = await fetch('/api/quizzes/parse-pdf', { method: 'POST', body: fd });
-      const data = await res.json();
-      if (!res.ok) {
-        if (statusEl) statusEl.textContent = data.detail || 'Could not parse PDF.';
-        this.showToast(data.detail || 'PDF analysis failed.', 'error');
-        return;
-      }
-
-      document.getElementById('quiz-title').value = data.title || '';
-      document.getElementById('quiz-type').value = data.detected_type || 'mcq';
-      document.getElementById('quiz-duration').value = data.duration_minutes || 20;
-      document.getElementById('quiz-total-marks').value = data.total_marks || 10;
-
-      const ro = data.recommended_options || {};
-      document.getElementById('quiz-opt-mcq').checked = Boolean(ro.allow_mcq);
-      document.getElementById('quiz-opt-short').checked = Boolean(ro.allow_short_answer);
-      document.getElementById('quiz-opt-upload').checked = Boolean(ro.allow_file_upload);
-      this.syncQuizUploadOptionUI();
-      document.getElementById('quiz-opt-require-upload').checked = Boolean(ro.require_file_upload);
-      document.getElementById('quiz-opt-shuffle').checked = Boolean(ro.shuffle_questions);
-      document.getElementById('quiz-opt-instant').checked = Boolean(ro.show_instant_result);
-      document.getElementById('quiz-opt-paper').checked = ro.allow_question_paper_download !== false;
-
-      const list = document.getElementById('quiz-questions-builder-list');
-      list.innerHTML = '';
-      (data.questions || []).forEach(q => this.addQuizQuestionRow(q.type || 'mcq', q));
-      const wrap = document.getElementById('quiz-questions-builder-wrap');
-      if (wrap) wrap.style.display = (data.detected_type === 'file' && !(data.questions || []).length) ? 'none' : 'block';
-
-      // Auto-attach the PDF as the question paper so teacher can keep or clear it
-      try {
-        const dt = new DataTransfer();
-        dt.items.add(pdfFile);
-        document.getElementById('quiz-attachment-file').files = dt.files;
-      } catch {}
-
-      if (statusEl) {
-        statusEl.textContent = `AI Detected: ${data.pattern_summary} (${data.duration_minutes} mins, ${data.total_marks} marks). Review or customize any option below.`;
-      }
-      this.showToast(`AI detected ${data.pattern_summary}!`, 'success');
-    } catch (err) {
-      if (statusEl) statusEl.textContent = 'Failed to analyze PDF.';
-      this.showToast('Failed to analyze PDF.', 'error');
     }
   },
 

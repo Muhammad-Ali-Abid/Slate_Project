@@ -2302,23 +2302,6 @@
     </div>
     <div class="modal-body" style="max-height: 76vh; overflow-y: auto;">
       <form id="create-quiz-form" onsubmit="app.handleCreateQuiz(event)">
-        <div style="background: #EFF6FF; border: 1px solid #BFDBFE; border-radius: 8px; padding: 12px 14px; margin-bottom: 14px;">
-          <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;">
-            <div>
-              <strong style="font-size: 13px; color: #1E3A8A;">AI PDF Quiz Builder &amp; Pattern Detector</strong>
-              <div style="font-size: 11.5px; color: #3B82F6;">Upload a quiz PDF to automatically detect MCQs, Short Answers, or File-based tasks and build the quiz structure.</div>
-            </div>
-            <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
-              <input type="file" id="quiz-ai-pdf-input" accept=".pdf,.txt,.docx" style="font-size: 12px; max-width: 210px;">
-              <button type="button" class="btn btn-accent" style="padding: 6px 12px; font-size: 12px;" onclick="app.analyzeQuizPdf()">
-                <i data-lucide="sparkles" style="width: 14px; height: 14px;"></i>
-                <span>AI Analyze PDF</span>
-              </button>
-            </div>
-          </div>
-          <div id="quiz-ai-status" style="display: none; margin-top: 8px; font-size: 12px; color: #1E3A8A; font-weight: 600;"></div>
-        </div>
-
         <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 14px;">
           <div class="form-group">
             <label class="form-label">Course</label>

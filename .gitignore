@@ -11,3 +11,7 @@ uploads/samples/
 uploads/modules/*
 uploads/submissions/*
 !.gitkeep
+
+# Prompt/update notes
+update*.txt
+idea.md

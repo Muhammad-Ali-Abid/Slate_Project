@@ -29,7 +29,7 @@ from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, Tabl
 import database
 from database import hash_password
 import cache_storage
-from ai_engine import extract_text_from_file, analyze_text_for_ai, create_sample_files, parse_quiz_pdf_pattern
+from ai_engine import extract_text_from_file, analyze_text_for_ai, create_sample_files
 
 app = FastAPI(title="Slate", version="4.0.0")
 
@@ -3769,24 +3769,6 @@ def _normalize_quiz_options(raw_json: Optional[str], quiz_type: str) -> Dict[str
     if not defaults["allow_file_upload"]:
         defaults["require_file_upload"] = False
     return defaults
-
-
-@app.post("/api/quizzes/parse-pdf")
-async def parse_quiz_from_pdf(
-    file: UploadFile = File(...),
-    user: dict = Depends(require_role(["teacher", "hod", "admin"]))
-):
-    """Extracts text from an uploaded quiz PDF and detects its pattern, questions, and options."""
-    raw_bytes = await file.read()
-    if len(raw_bytes) > 15 * 1024 * 1024:
-        raise HTTPException(status_code=413, detail="Quiz PDF exceeds 15 MB limit.")
-    filename = os.path.basename(file.filename or "Quiz.pdf")
-    try:
-        text = extract_text_from_file(raw_bytes, filename, content_type=file.content_type)
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-    result = parse_quiz_pdf_pattern(text, filename=filename)
-    return {"success": True, "filename": filename, **result}
 
 
 @app.post("/api/quizzes")

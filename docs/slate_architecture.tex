@@ -1,0 +1,76 @@
+\documentclass[tikz,border=14pt]{standalone}
+\usepackage[utf8]{inputenc}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,fit,backgrounds,shadows}
+
+\begin{document}
+\begin{tikzpicture}[
+    font=\sffamily\small,
+    >=Stealth,
+    node distance=12mm and 16mm,
+    box/.style={
+        rectangle, rounded corners=6pt, draw=#1!70!black, fill=#1!10,
+        thick, align=center, minimum width=34mm, minimum height=11mm,
+        drop shadow={opacity=0.14}
+    },
+    layer/.style={
+        rectangle, rounded corners=8pt, draw=#1!60!black, dashed, thick,
+        fill=#1!4, inner sep=10pt
+    },
+    arrow/.style={->, thick, draw=slate!70!black},
+    biarrow/.style={<->, thick, draw=slate!70!black}
+]
+\definecolor{slate}{RGB}{30,51,74}
+\definecolor{clientblue}{RGB}{37,99,235}
+\definecolor{apiteal}{RGB}{13,148,136}
+\definecolor{datapurple}{RGB}{124,58,237}
+\definecolor{secamber}{RGB}{217,119,6}
+
+% ---------------- CLIENT LAYER ----------------
+\node[box=clientblue] (spa) {\textbf{Slate Web SPA}\\Dual-Tier Sidebar UI\\(\texttt{templates/index.html})};
+\node[box=clientblue, right=of spa] (webrtc) {\textbf{Live Classroom}\\WebRTC Audio/Video\\+ Host Media Controls};
+\node[box=clientblue, right=of webrtc] (proctor) {\textbf{Proctored Quiz Window}\\Fullscreen Anti-Cheat\\Copy/Tab-Switch Lock};
+\node[box=clientblue, below=8mm of spa] (lscache) {\textbf{Client Cache}\\User-Scoped \texttt{localStorage}\\(TTL 2--3 min)};
+
+\begin{pgfonlayer}{background}
+    \node[layer=clientblue, fit=(spa)(webrtc)(proctor)(lscache),
+          label={[font=\sffamily\bfseries\small, text=clientblue!80!black]above:Client / Browser Layer (Vanilla JS + CSS + WebRTC)}] (clientlayer) {};
+\end{pgfonlayer}
+
+% ---------------- SECURITY & API LAYER ----------------
+\node[box=secamber, below=22mm of webrtc] (rbac) {\textbf{Auth \& RBAC Middleware}\\Bearer Token Validation\\5 Roles + Security Headers};
+\node[box=apiteal, below=12mm of rbac] (fastapi) {\textbf{FastAPI Core (\texttt{app.py})}\\Courses, Timetable, Results,\\Quizzes, Attendance, HOD Desk};
+\node[box=apiteal, left=of fastapi] (aiengine) {\textbf{AI Integrity Engine}\\(\texttt{ai\_engine.py})\\PDF/DOCX/TXT Detection};
+\node[box=apiteal, right=of fastapi] (pdfgen) {\textbf{ReportLab PDF Engine}\\Admit Cards, Transcripts,\\Paper Review Letters};
+
+\begin{pgfonlayer}{background}
+    \node[layer=apiteal, fit=(rbac)(fastapi)(aiengine)(pdfgen),
+          label={[font=\sffamily\bfseries\small, text=apiteal!80!black]above:Serverless Application Layer (Vercel Python / FastAPI)}] (apilayer) {};
+\end{pgfonlayer}
+
+% ---------------- STORAGE & DATA LAYER ----------------
+\node[box=datapurple, below=22mm of fastapi] (neon) {\textbf{Neon PostgreSQL}\\Users, Courses, Enrollments,\\Quizzes, Results, Stored Files};
+\node[box=datapurple, left=of neon] (redis) {\textbf{Redis Cache}\\Sessions, Courses, Timetable,\\Announcements, Teachers};
+\node[box=datapurple, right=of neon] (blob) {\textbf{Vercel Blob Storage}\\Large Lecture Decks (\texttt{.pptx})\\\& Course Media};
+
+\begin{pgfonlayer}{background}
+    \node[layer=datapurple, fit=(neon)(redis)(blob),
+          label={[font=\sffamily\bfseries\small, text=datapurple!80!black]below:Persistence \& Caching Layer}] (datalayer) {};
+\end{pgfonlayer}
+
+% ---------------- CONNECTIONS ----------------
+\draw[biarrow] (spa) -- (lscache);
+\draw[arrow] (spa.south) |- (rbac.west);
+\draw[arrow] (webrtc.south) -- (rbac.north);
+\draw[arrow] (proctor.south) |- (rbac.east);
+
+\draw[arrow] (rbac) -- (fastapi);
+\draw[biarrow] (fastapi) -- (aiengine);
+\draw[biarrow] (fastapi) -- (pdfgen);
+
+\draw[biarrow] (fastapi) -- (neon);
+\draw[biarrow] (fastapi.south) -| (redis.north);
+\draw[biarrow] (fastapi.south) -| (blob.north);
+
+\end{tikzpicture}
+\end{document}
