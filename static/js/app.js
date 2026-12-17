@@ -4397,25 +4397,52 @@ const app = {
       return;
     }
 
-    tbody.innerHTML = students.map(st => `
-      <tr>
-        <td><strong>${this.escapeHtml(st.identifier)}</strong></td>
-        <td>${this.escapeHtml(st.full_name)}</td>
-        <td>${st.course_code ? `<span class="badge badge-primary">${this.escapeHtml(st.course_code)}</span>` : '—'}</td>
-        <td>Sem ${st.semester || '-'} &bull; Sec ${this.escapeHtml(st.section || '-')}</td>
-        <td>${this.escapeHtml(st.email)}</td>
-        <td>
-          <span class="badge ${st.is_cr ? 'badge-warning' : 'badge-primary'}">
-            ${st.is_cr ? 'Class Representative (CR)' : 'Regular Student'}
-          </span>
-        </td>
-        <td>
-          <button class="btn ${st.is_cr ? 'btn-danger' : 'btn-accent'}" style="padding: 4px 10px; font-size: 11.5px;" onclick="app.toggleCRStatus(${st.id}, ${!st.is_cr})">
-            ${st.is_cr ? 'Revoke CR' : 'Appoint as CR'}
-          </button>
-        </td>
-      </tr>
-    `).join('');
+    const grouped = {};
+    students.forEach(st => {
+      const secKey = (st.section || 'Unassigned').toString().trim().toUpperCase() || 'UNASSIGNED';
+      if (!grouped[secKey]) grouped[secKey] = [];
+      grouped[secKey].push(st);
+    });
+
+    const sectionKeys = Object.keys(grouped).sort((a, b) => a.localeCompare(b));
+    tbody.innerHTML = sectionKeys.map(secKey => {
+      const groupList = grouped[secKey];
+      const crCount = groupList.filter(s => s.is_cr).length;
+      const headerRow = `
+        <tr style="background:#F1F5F9;border-top:2px solid #CBD5E1;border-bottom:1px solid #CBD5E1;">
+          <td colspan="7" style="padding:10px 14px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
+              <div style="display:flex;align-items:center;gap:10px;">
+                <span style="font-weight:700;font-size:13.5px;color:#0F172A;">Section ${this.escapeHtml(secKey)}</span>
+                <span class="badge badge-primary">${groupList.length} Student${groupList.length === 1 ? '' : 's'}</span>
+                ${crCount ? `<span class="badge badge-warning">${crCount} CR</span>` : ''}
+              </div>
+              <span style="font-size:12px;color:var(--secondary);">Semester ${groupList[0]?.semester || '-'}</span>
+            </div>
+          </td>
+        </tr>
+      `;
+      const studentRows = groupList.map(st => `
+        <tr>
+          <td><strong>${this.escapeHtml(st.identifier)}</strong></td>
+          <td>${this.escapeHtml(st.full_name)}</td>
+          <td>${st.course_code ? `<span class="badge badge-primary">${this.escapeHtml(st.course_code)}</span>` : '—'}</td>
+          <td><span class="badge badge-secondary">Sec ${this.escapeHtml(st.section || secKey)}</span> <span style="font-size:12px;color:var(--secondary);">Sem ${st.semester || '-'}</span></td>
+          <td>${this.escapeHtml(st.email)}</td>
+          <td>
+            <span class="badge ${st.is_cr ? 'badge-warning' : 'badge-primary'}">
+              ${st.is_cr ? 'Class Representative (CR)' : 'Regular Student'}
+            </span>
+          </td>
+          <td>
+            <button class="btn ${st.is_cr ? 'btn-danger' : 'btn-accent'}" style="padding: 4px 10px; font-size: 11.5px;" onclick="app.toggleCRStatus(${st.id}, ${!st.is_cr})">
+              ${st.is_cr ? 'Revoke CR' : 'Appoint as CR'}
+            </button>
+          </td>
+        </tr>
+      `).join('');
+      return headerRow + studentRows;
+    }).join('');
 
     if (window.lucide) lucide.createIcons();
   },
