@@ -754,14 +754,34 @@ def parse_quiz_pdf_pattern(text: str, filename: str = "Quiz.pdf") -> Dict[str, A
     mcq_count = 0
     short_count = 0
 
-    for idx, b in enumerate(blocks):
-        if len(b["options"]) >= 2:
-            opts = b["options"][:4]
+    def _is_descriptive_subquestion(opt_list: List[str], has_ans_key: bool) -> bool:
+        if has_ans_key:
+            return False
+        if not opt_list:
+            return False
+        task_re = re.compile(
+            r"^(?:[\[(]\d+(?:\.\d+)?\s*(?:marks?|pts?|points?)[\])]\s*)?"
+            r"(?:define|explain|describe|propose|write|discuss|examine|compare|differentiate|"
+            r"list|state|illustrate|calculate|implement|justify|identify|analyze|evaluate|"
+            r"what\s+is|what\s+are|how\s+does|how\s+do|why\s+is|why\s+do|based\s+on|you\s+must|using\s+the)\b",
+            re.I,
+        )
+        marks_re = re.compile(r"[\[(]\d+(?:\.\d+)?\s*(?:marks?|pts?|points?)[\])]", re.I)
+        hits = 0
+        for o in opt_list:
+            if marks_re.search(o) or task_re.search(o.strip()) or len(o) > 105:
+                hits += 1
+        return hits >= 1
+
+    for b in blocks:
+        raw_opts = b["options"]
+        if len(raw_opts) >= 2 and not _is_descriptive_subquestion(raw_opts, b.get("has_ans", False)):
+            opts = raw_opts[:4]
             while len(opts) < 4:
                 opts.append("None of the above")
             c_idx = b["correct_index"] if 0 <= b["correct_index"] < len(opts) else 0
             questions.append({
-                "id": f"q{idx + 1}",
+                "id": f"q{len(questions) + 1}",
                 "type": "mcq",
                 "question": b["prompt"],
                 "options": opts,
@@ -769,10 +789,29 @@ def parse_quiz_pdf_pattern(text: str, filename: str = "Quiz.pdf") -> Dict[str, A
                 "points": b["points"],
             })
             mcq_count += 1
+        elif raw_opts and _is_descriptive_subquestion(raw_opts, b.get("has_ans", False)):
+            # Sub-questions (a, b, c, d) — emit each as its own short_answer question
+            parent_ctx = b["prompt"]
+            if len(parent_ctx) > 140:
+                parent_ctx = parent_ctx[:137].rstrip() + "..."
+            for sub_i, sub_txt in enumerate(raw_opts):
+                sub_pts = b["points"]
+                pm = re.search(r"[\[(](\d+(?:\.\d+)?)\s*(?:marks?|pts?|points?)[\])]", sub_txt, re.I)
+                if pm:
+                    sub_pts = float(pm.group(1))
+                label = chr(ord("a") + sub_i)
+                full_q = f"{parent_ctx} ({label}) {sub_txt}" if parent_ctx else sub_txt
+                questions.append({
+                    "id": f"q{len(questions) + 1}",
+                    "type": "short_answer",
+                    "question": full_q,
+                    "points": sub_pts,
+                })
+                short_count += 1
         else:
             pts = b["points"] if b["points"] > 1 else 5.0
             questions.append({
-                "id": f"q{idx + 1}",
+                "id": f"q{len(questions) + 1}",
                 "type": "short_answer",
                 "question": b["prompt"],
                 "points": pts,
