@@ -5882,47 +5882,132 @@ const app = {
     document.getElementById('quiz-end-time').value = fmt(end);
 
     document.getElementById('quiz-questions-builder-list').innerHTML = '';
+    const aiStatus = document.getElementById('quiz-ai-status');
+    if (aiStatus) { aiStatus.style.display = 'none'; aiStatus.textContent = ''; }
+    const aiInput = document.getElementById('quiz-ai-pdf-input');
+    if (aiInput) aiInput.value = '';
     this.addQuizQuestionRow('mcq');
     this.onQuizTypeChange();
     document.getElementById('modal-create-quiz').style.display = 'flex';
+    if (window.lucide) lucide.createIcons();
+  },
+
+  syncQuizUploadOptionUI() {
+    const up = document.getElementById('quiz-opt-upload');
+    const req = document.getElementById('quiz-opt-require-upload');
+    if (req && up) {
+      req.disabled = !up.checked;
+      if (!up.checked) req.checked = false;
+    }
+  },
+
+  async analyzeQuizPdf() {
+    const fileInput = document.getElementById('quiz-ai-pdf-input');
+    const statusEl = document.getElementById('quiz-ai-status');
+    if (!fileInput || !fileInput.files || !fileInput.files[0]) {
+      this.showToast('Select a quiz PDF file first.', 'warning');
+      return;
+    }
+    const pdfFile = fileInput.files[0];
+    if (statusEl) {
+      statusEl.style.display = 'block';
+      statusEl.textContent = `Analyzing "${pdfFile.name}" and detecting quiz pattern...`;
+    }
+    const fd = new FormData();
+    fd.append('file', pdfFile);
+    try {
+      const res = await fetch('/api/quizzes/parse-pdf', { method: 'POST', body: fd });
+      const data = await res.json();
+      if (!res.ok) {
+        if (statusEl) statusEl.textContent = data.detail || 'Could not parse PDF.';
+        this.showToast(data.detail || 'PDF analysis failed.', 'error');
+        return;
+      }
+
+      document.getElementById('quiz-title').value = data.title || '';
+      document.getElementById('quiz-type').value = data.detected_type || 'mcq';
+      document.getElementById('quiz-duration').value = data.duration_minutes || 20;
+      document.getElementById('quiz-total-marks').value = data.total_marks || 10;
+
+      const ro = data.recommended_options || {};
+      document.getElementById('quiz-opt-mcq').checked = Boolean(ro.allow_mcq);
+      document.getElementById('quiz-opt-short').checked = Boolean(ro.allow_short_answer);
+      document.getElementById('quiz-opt-upload').checked = Boolean(ro.allow_file_upload);
+      this.syncQuizUploadOptionUI();
+      document.getElementById('quiz-opt-require-upload').checked = Boolean(ro.require_file_upload);
+      document.getElementById('quiz-opt-shuffle').checked = Boolean(ro.shuffle_questions);
+      document.getElementById('quiz-opt-instant').checked = Boolean(ro.show_instant_result);
+      document.getElementById('quiz-opt-paper').checked = ro.allow_question_paper_download !== false;
+
+      const list = document.getElementById('quiz-questions-builder-list');
+      list.innerHTML = '';
+      (data.questions || []).forEach(q => this.addQuizQuestionRow(q.type || 'mcq', q));
+      const wrap = document.getElementById('quiz-questions-builder-wrap');
+      if (wrap) wrap.style.display = (data.detected_type === 'file' && !(data.questions || []).length) ? 'none' : 'block';
+
+      // Auto-attach the PDF as the question paper so teacher can keep or clear it
+      try {
+        const dt = new DataTransfer();
+        dt.items.add(pdfFile);
+        document.getElementById('quiz-attachment-file').files = dt.files;
+      } catch {}
+
+      if (statusEl) {
+        statusEl.textContent = `AI Detected: ${data.pattern_summary} (${data.duration_minutes} mins, ${data.total_marks} marks). Review or customize any option below.`;
+      }
+      this.showToast(`AI detected ${data.pattern_summary}!`, 'success');
+    } catch (err) {
+      if (statusEl) statusEl.textContent = 'Failed to analyze PDF.';
+      this.showToast('Failed to analyze PDF.', 'error');
+    }
   },
 
   onQuizTypeChange() {
     const t = document.getElementById('quiz-type').value;
     const wrap = document.getElementById('quiz-questions-builder-wrap');
     if (wrap) wrap.style.display = t === 'file' ? 'none' : 'block';
+    document.getElementById('quiz-opt-mcq').checked = (t === 'mcq' || t === 'mixed');
+    document.getElementById('quiz-opt-short').checked = (t === 'short_answer' || t === 'mixed');
+    document.getElementById('quiz-opt-upload').checked = (t === 'file' || t === 'mixed');
+    this.syncQuizUploadOptionUI();
+    document.getElementById('quiz-opt-require-upload').checked = (t === 'file');
+    document.getElementById('quiz-opt-instant').checked = (t === 'mcq');
   },
 
-  addQuizQuestionRow(qType = 'mcq') {
+  addQuizQuestionRow(qType = 'mcq', prefill = null) {
     const list = document.getElementById('quiz-questions-builder-list');
     const idx = list.children.length + 1;
     const div = document.createElement('div');
     div.className = 'quiz-builder-q';
     div.dataset.qtype = qType;
     div.style.cssText = 'background:#fff;border:1px solid var(--border-color);border-radius:8px;padding:12px;';
+    const pts = prefill?.points ?? (qType === 'mcq' ? 1 : 5);
+    const promptVal = this.escapeHtml(prefill?.question || '');
+    const opts = prefill?.options || ['', '', '', ''];
+    const cIdx = Number.isInteger(prefill?.correct_index) ? prefill.correct_index : 0;
     div.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
         <strong style="font-size:12.5px;">Q${idx} (${qType === 'mcq' ? 'MCQ' : 'Short Answer'})</strong>
         <div style="display:flex;gap:8px;align-items:center;">
-          <label style="font-size:11.5px;">Points: <input type="number" class="qb-points" value="2" min="0.5" step="0.5" style="width:56px;padding:3px 6px;border:1px solid var(--border-color);border-radius:4px;"></label>
+          <label style="font-size:11.5px;">Points: <input type="number" class="qb-points" value="${pts}" min="0.5" step="0.5" style="width:56px;padding:3px 6px;border:1px solid var(--border-color);border-radius:4px;"></label>
           <button type="button" class="btn btn-danger" style="padding:3px 8px;font-size:11px;" onclick="this.closest('.quiz-builder-q').remove()">Remove</button>
         </div>
       </div>
-      <input type="text" class="form-input qb-prompt" placeholder="Enter question prompt..." required style="margin-bottom:8px;">
+      <input type="text" class="form-input qb-prompt" value="${promptVal}" placeholder="Enter question prompt..." required style="margin-bottom:8px;">
       ${qType === 'mcq' ? `
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
-          <input type="text" class="form-input qb-opt" placeholder="Option A" required>
-          <input type="text" class="form-input qb-opt" placeholder="Option B" required>
-          <input type="text" class="form-input qb-opt" placeholder="Option C" required>
-          <input type="text" class="form-input qb-opt" placeholder="Option D" required>
+          <input type="text" class="form-input qb-opt" value="${this.escapeHtml(opts[0] || '')}" placeholder="Option A" required>
+          <input type="text" class="form-input qb-opt" value="${this.escapeHtml(opts[1] || '')}" placeholder="Option B" required>
+          <input type="text" class="form-input qb-opt" value="${this.escapeHtml(opts[2] || '')}" placeholder="Option C" required>
+          <input type="text" class="form-input qb-opt" value="${this.escapeHtml(opts[3] || '')}" placeholder="Option D" required>
         </div>
         <div style="margin-top:8px;">
           <label style="font-size:12px;font-weight:600;">Correct Option:
             <select class="form-select qb-correct" style="width:auto;display:inline-block;margin-left:6px;padding:4px 8px;">
-              <option value="0">Option A</option>
-              <option value="1">Option B</option>
-              <option value="2">Option C</option>
-              <option value="3">Option D</option>
+              <option value="0" ${cIdx === 0 ? 'selected' : ''}>Option A</option>
+              <option value="1" ${cIdx === 1 ? 'selected' : ''}>Option B</option>
+              <option value="2" ${cIdx === 2 ? 'selected' : ''}>Option C</option>
+              <option value="3" ${cIdx === 3 ? 'selected' : ''}>Option D</option>
             </select>
           </label>
         </div>
@@ -5934,6 +6019,16 @@ const app = {
   async handleCreateQuiz(e) {
     e.preventDefault();
     const quizType = document.getElementById('quiz-type').value;
+    const optionsObj = {
+      allow_mcq: Boolean(document.getElementById('quiz-opt-mcq')?.checked),
+      allow_short_answer: Boolean(document.getElementById('quiz-opt-short')?.checked),
+      allow_file_upload: Boolean(document.getElementById('quiz-opt-upload')?.checked),
+      require_file_upload: Boolean(document.getElementById('quiz-opt-require-upload')?.checked),
+      shuffle_questions: Boolean(document.getElementById('quiz-opt-shuffle')?.checked),
+      show_instant_result: Boolean(document.getElementById('quiz-opt-instant')?.checked),
+      allow_question_paper_download: Boolean(document.getElementById('quiz-opt-paper')?.checked),
+    };
+
     const qNodes = Array.from(document.querySelectorAll('#quiz-questions-builder-list .quiz-builder-q'));
     const questions = qNodes.map((node, i) => {
       const qtype = node.dataset.qtype || 'mcq';
@@ -5957,7 +6052,8 @@ const app = {
     fd.append('duration_minutes', document.getElementById('quiz-duration').value);
     fd.append('total_marks', document.getElementById('quiz-total-marks').value);
     fd.append('max_violations', document.getElementById('quiz-max-violations').value);
-    fd.append('questions_json', JSON.stringify(quizType === 'file' ? [] : questions));
+    fd.append('questions_json', JSON.stringify(questions));
+    fd.append('options_json', JSON.stringify(optionsObj));
     const fileInput = document.getElementById('quiz-attachment-file');
     if (fileInput && fileInput.files && fileInput.files[0]) {
       fd.append('file', fileInput.files[0]);
@@ -6112,11 +6208,13 @@ const app = {
       </div>
     `).join('');
 
-    const fileUploadHtml = (quizData.quiz_type === 'file' || quizData.quiz_type === 'mixed') ? `
+    const allowUpload = quizData.options ? Boolean(quizData.options.allow_file_upload) : (quizData.quiz_type === 'file' || quizData.quiz_type === 'mixed');
+    const requireUpload = quizData.options ? Boolean(quizData.options.require_file_upload) : (quizData.quiz_type === 'file');
+    const fileUploadHtml = allowUpload ? `
       <div style="background:#1E293B;border:1px solid #334155;border-radius:10px;padding:18px;margin-bottom:14px;">
-        <strong style="display:block;margin-bottom:6px;">Upload Quiz Solution File</strong>
+        <strong style="display:block;margin-bottom:6px;">Upload Quiz Solution File ${requireUpload ? '<span style="color:#FCA5A5;">(Required)</span>' : '<span style="color:#94A3B8;">(Optional)</span>'}</strong>
         <p style="font-size:12.5px;color:#94A3B8;margin-bottom:10px;">Accepted formats: PDF, DOCX, TXT, IPYNB, PY, ZIP</p>
-        <input type="file" id="pq-file-upload" accept=".pdf,.doc,.docx,.txt,.ipynb,.py,.zip" style="color:#E2E8F0;">
+        <input type="file" id="pq-file-upload" accept=".pdf,.doc,.docx,.txt,.ipynb,.py,.zip" style="color:#E2E8F0;" ${requireUpload ? 'required' : ''}>
       </div>
     ` : '';
 

@@ -490,8 +490,11 @@ def create_schema(conn: PgConnectionWrapper):
         duration_minutes INTEGER NOT NULL DEFAULT 20,
         total_marks REAL DEFAULT 10.0,
         max_violations INTEGER DEFAULT 3,
+        options_json TEXT DEFAULT '{}',
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     );
+
+    ALTER TABLE quizzes ADD COLUMN IF NOT EXISTS options_json TEXT DEFAULT '{}';
 
     CREATE TABLE IF NOT EXISTS quiz_attempts (
         id SERIAL PRIMARY KEY,

@@ -627,3 +627,160 @@ def create_sample_files(target_dir: str):
             "Synthetic Reference Essay - Slate Integrity Verification Sample",
             ai_text,
         )
+
+
+def parse_quiz_pdf_pattern(text: str, filename: str = "Quiz.pdf") -> Dict[str, Any]:
+    """
+    Intelligently parses extracted PDF text to detect quiz pattern (MCQ, Short Answer,
+    File Upload, or Mixed), metadata (title, duration, total marks), and individual questions.
+    """
+    raw_text = text or ""
+    # Normalize flattened PDF text by inserting newlines before question numbers, options, and answer keys
+    norm_text = re.sub(r"\s+(?=(?:Question\s+\d{1,2}|Q\.?\s*\d{1,2}|\d{1,2}[.)])\s+[A-Z\"'(\[])", "\n", raw_text)
+    norm_text = re.sub(r"\s+(?=(?:\([A-Ea-e]\)|[A-Ea-e][.)])\s+\S)", "\n", norm_text)
+    norm_text = re.sub(r"\s+(?=(?:Answer|Ans|Correct(?:\s+Option|\s+Answer)?)\s*[:\-])", "\n", norm_text, flags=re.I)
+
+    lines = [ln.strip() for ln in norm_text.splitlines() if ln.strip()]
+    base_title = os.path.splitext(os.path.basename(filename or "Quiz"))[0].replace("_", " ").strip()
+    title = base_title or "Uploaded PDF Quiz"
+    for ln in lines[:5]:
+        if 4 <= len(ln) <= 95 and not re.match(r"^(?:Q\s*\d+|\d+[.)]|Time|Duration|Total|Marks|Date|Name|Roll)", ln, re.I):
+            title = ln
+            break
+
+    # Detect duration (minutes) and total marks from header lines
+    duration_minutes = 20
+    dur_m = re.search(r"(?:time|duration|allowed)\s*[:\-]?\s*(\d+)\s*(?:min|minute|minutes|mins)\b", text, re.I)
+    if dur_m:
+        duration_minutes = max(1, min(300, int(dur_m.group(1))))
+
+    header_marks = None
+    marks_m = re.search(r"(?:total\s*marks|max(?:imum)?\s*marks|marks)\s*[:\-]?\s*(\d+(?:\.\d+)?)", text[:800], re.I)
+    if marks_m:
+        header_marks = float(marks_m.group(1))
+
+    # Split text into question blocks by numbered prefixes (1., 1), Q1., Q.1, Question 1:)
+    q_pattern = re.compile(r"^(?:Question\s+|Q\.?\s*)?(\d{1,2})\s*[.):\-]\s+(.+)$", re.I)
+    opt_pattern = re.compile(r"^(?:\(([A-Ea-e])\)|([A-Ea-e])[.):])\s+(.+)$")
+    ans_pattern = re.compile(r"^(?:Answer|Ans|Correct(?:\s+Option|\s+Answer)?)\s*[:\-]\s*(?:\(?([A-Ea-e])\)?|(\d+))", re.I)
+
+    blocks: List[Dict[str, Any]] = []
+    cur: Optional[Dict[str, Any]] = None
+
+    for ln in lines:
+        qm = q_pattern.match(ln)
+        if qm:
+            if cur:
+                blocks.append(cur)
+            prompt = qm.group(2).strip()
+            pts = 1.0
+            pm = re.search(r"[\[(](\d+(?:\.\d+)?)\s*(?:marks?|pts?|points?)[\])]", prompt, re.I)
+            if pm:
+                pts = float(pm.group(1))
+            cur = {"prompt": prompt, "options": [], "correct_index": 0, "points": pts, "has_ans": False}
+            continue
+
+        if cur is not None:
+            am = ans_pattern.match(ln)
+            if am:
+                letter = (am.group(1) or "").upper()
+                if letter and "A" <= letter <= "E":
+                    cur["correct_index"] = ord(letter) - ord("A")
+                    cur["has_ans"] = True
+                continue
+
+            om = opt_pattern.match(ln)
+            if om:
+                opt_text = om.group(3).strip()
+                if opt_text.endswith("*") or "[correct]" in opt_text.lower():
+                    cur["correct_index"] = len(cur["options"])
+                    cur["has_ans"] = True
+                    opt_text = re.sub(r"(\s*\*|\s*\[correct\])", "", opt_text, flags=re.I).strip()
+                cur["options"].append(opt_text)
+            elif not cur["options"]:
+                # Continuation of question prompt
+                cur["prompt"] = f"{cur['prompt']} {ln}".strip()
+
+    if cur:
+        blocks.append(cur)
+
+    questions: List[Dict[str, Any]] = []
+    mcq_count = 0
+    short_count = 0
+
+    for idx, b in enumerate(blocks):
+        if len(b["options"]) >= 2:
+            opts = b["options"][:4]
+            while len(opts) < 4:
+                opts.append("None of the above")
+            c_idx = b["correct_index"] if 0 <= b["correct_index"] < len(opts) else 0
+            questions.append({
+                "id": f"q{idx + 1}",
+                "type": "mcq",
+                "question": b["prompt"],
+                "options": opts,
+                "correct_index": c_idx,
+                "points": b["points"],
+            })
+            mcq_count += 1
+        else:
+            pts = b["points"] if b["points"] > 1 else 5.0
+            questions.append({
+                "id": f"q{idx + 1}",
+                "type": "short_answer",
+                "question": b["prompt"],
+                "points": pts,
+            })
+            short_count += 1
+
+    # Detect file upload cues in the PDF text
+    file_cue = bool(re.search(
+        r"\b(upload\s+(?:your|the)?\s*(?:file|pdf|code|solution|notebook|zip|report)|submit\s+a\s+(?:pdf|file|notebook)|write\s+a\s+program|implement\s+in\s+python)\b",
+        text,
+        re.I,
+    ))
+
+    if mcq_count > 0 and short_count == 0 and not file_cue:
+        detected_type = "mcq"
+    elif short_count > 0 and mcq_count == 0 and not file_cue:
+        detected_type = "short_answer"
+    elif mcq_count > 0 and (short_count > 0 or file_cue):
+        detected_type = "mixed"
+    elif short_count > 0 and file_cue:
+        detected_type = "mixed"
+    else:
+        detected_type = "file"
+
+    calc_marks = round(sum(float(q.get("points", 1)) for q in questions), 2)
+    total_marks = header_marks if (header_marks and (calc_marks == 0 or detected_type == "file")) else (calc_marks or 10.0)
+
+    recommended_options = {
+        "allow_mcq": mcq_count > 0,
+        "allow_short_answer": short_count > 0,
+        "allow_file_upload": detected_type in ("file", "mixed") or file_cue,
+        "require_file_upload": detected_type == "file",
+        "shuffle_questions": mcq_count > 1,
+        "show_instant_result": detected_type == "mcq",
+        "allow_question_paper_download": True,
+    }
+
+    summary_parts = []
+    if mcq_count:
+        summary_parts.append(f"{mcq_count} MCQ(s)")
+    if short_count:
+        summary_parts.append(f"{short_count} Short Answer(s)")
+    if recommended_options["allow_file_upload"]:
+        summary_parts.append("File Upload Submission")
+    pattern_summary = " + ".join(summary_parts) if summary_parts else "File-Based Assessment"
+
+    return {
+        "title": title,
+        "detected_type": detected_type,
+        "pattern_summary": pattern_summary,
+        "duration_minutes": duration_minutes,
+        "total_marks": total_marks,
+        "mcq_count": mcq_count,
+        "short_count": short_count,
+        "questions": questions,
+        "recommended_options": recommended_options,
+    }

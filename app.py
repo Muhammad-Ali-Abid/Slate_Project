@@ -29,7 +29,7 @@ from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, Tabl
 import database
 from database import hash_password
 import cache_storage
-from ai_engine import extract_text_from_file, analyze_text_for_ai, create_sample_files
+from ai_engine import extract_text_from_file, analyze_text_for_ai, create_sample_files, parse_quiz_pdf_pattern
 
 app = FastAPI(title="Slate", version="4.0.0")
 
@@ -3748,6 +3748,47 @@ def list_quizzes(user: dict = Depends(get_current_user)):
     return rows
 
 
+def _normalize_quiz_options(raw_json: Optional[str], quiz_type: str) -> Dict[str, Any]:
+    defaults = {
+        "allow_mcq": quiz_type in ("mcq", "mixed"),
+        "allow_short_answer": quiz_type in ("short_answer", "mixed"),
+        "allow_file_upload": quiz_type in ("file", "mixed"),
+        "require_file_upload": quiz_type == "file",
+        "shuffle_questions": False,
+        "show_instant_result": quiz_type == "mcq",
+        "allow_question_paper_download": True,
+    }
+    try:
+        parsed = json.loads(raw_json or "{}")
+        if isinstance(parsed, dict):
+            for k in defaults:
+                if k in parsed:
+                    defaults[k] = bool(parsed[k])
+    except Exception:
+        pass
+    if not defaults["allow_file_upload"]:
+        defaults["require_file_upload"] = False
+    return defaults
+
+
+@app.post("/api/quizzes/parse-pdf")
+async def parse_quiz_from_pdf(
+    file: UploadFile = File(...),
+    user: dict = Depends(require_role(["teacher", "hod", "admin"]))
+):
+    """Extracts text from an uploaded quiz PDF and detects its pattern, questions, and options."""
+    raw_bytes = await file.read()
+    if len(raw_bytes) > 15 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Quiz PDF exceeds 15 MB limit.")
+    filename = os.path.basename(file.filename or "Quiz.pdf")
+    try:
+        text = extract_text_from_file(raw_bytes, filename, content_type=file.content_type)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    result = parse_quiz_pdf_pattern(text, filename=filename)
+    return {"success": True, "filename": filename, **result}
+
+
 @app.post("/api/quizzes")
 async def create_quiz(
     course_id: int = Form(...),
@@ -3760,6 +3801,7 @@ async def create_quiz(
     total_marks: float = Form(10.0),
     max_violations: int = Form(3),
     questions_json: str = Form("[]"),
+    options_json: str = Form("{}"),
     file: Optional[UploadFile] = File(None),
     user: dict = Depends(require_role(["teacher", "hod", "admin"]))
 ):
@@ -3780,8 +3822,14 @@ async def create_quiz(
     except Exception:
         parsed_qs = []
 
-    if quiz_type in ("mcq", "short_answer", "mixed") and not parsed_qs and not (file and file.filename):
-        raise HTTPException(status_code=400, detail="Add at least one question or upload a quiz file.")
+    opts = _normalize_quiz_options(options_json, quiz_type)
+    if not opts["allow_mcq"]:
+        parsed_qs = [q for q in parsed_qs if q.get("type", "mcq") != "mcq"]
+    if not opts["allow_short_answer"]:
+        parsed_qs = [q for q in parsed_qs if q.get("type", "mcq") != "short_answer"]
+
+    if not parsed_qs and not opts["allow_file_upload"] and not (file and file.filename):
+        raise HTTPException(status_code=400, detail="Add at least one question, enable Student File Upload, or attach a question paper.")
 
     conn = database.get_db()
     cursor = conn.cursor()
@@ -3816,14 +3864,14 @@ async def create_quiz(
         INSERT INTO quizzes (
             course_id, teacher_id, title, instructions, quiz_type, questions_json,
             attachment_file, attachment_filename, start_time, end_time,
-            duration_minutes, total_marks, max_violations
+            duration_minutes, total_marks, max_violations, options_json
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     """, (
         course_id, user["id"], title.strip(), instructions.strip(), quiz_type,
         json.dumps(parsed_qs), attachment_file, attachment_filename,
         st_dt.strftime("%Y-%m-%d %H:%M:%S"), en_dt.strftime("%Y-%m-%d %H:%M:%S"),
-        duration_minutes, total_marks, max(1, min(10, max_violations))
+        duration_minutes, total_marks, max(1, min(10, max_violations)), json.dumps(opts)
     ))
     quiz_id = cursor.lastrowid
     conn.commit()
@@ -3936,15 +3984,25 @@ def start_quiz_attempt(quiz_id: int, user: dict = Depends(require_role(["student
     except Exception:
         raw_qs = []
 
+    opts = _normalize_quiz_options(quiz.get("options_json"), quiz["quiz_type"])
     sanitized_qs = []
     for idx, q in enumerate(raw_qs):
+        qt = q.get("type", "mcq")
+        if qt == "mcq" and not opts["allow_mcq"]:
+            continue
+        if qt == "short_answer" and not opts["allow_short_answer"]:
+            continue
         sanitized_qs.append({
             "id": q.get("id", idx),
-            "type": q.get("type", "mcq"),
+            "type": qt,
             "question": q.get("question", ""),
             "options": q.get("options", []),
             "points": q.get("points", 1),
         })
+
+    if opts["shuffle_questions"] and len(sanitized_qs) > 1:
+        import random
+        random.shuffle(sanitized_qs)
 
     return {
         "attempt_id": attempt_id,
@@ -3954,8 +4012,9 @@ def start_quiz_attempt(quiz_id: int, user: dict = Depends(require_role(["student
         "title": quiz["title"],
         "instructions": quiz["instructions"],
         "quiz_type": quiz["quiz_type"],
+        "options": opts,
         "questions": sanitized_qs,
-        "has_attachment": bool(quiz["attachment_file"]),
+        "has_attachment": bool(quiz["attachment_file"]) and opts["allow_question_paper_download"],
         "attachment_filename": quiz["attachment_filename"],
         "duration_minutes": quiz["duration_minutes"],
         "total_marks": quiz["total_marks"],
@@ -4042,9 +4101,13 @@ async def submit_quiz_attempt(
     exp_dt = _parse_quiz_dt(str(attempt["expires_at"]))
     is_late = now > (exp_dt + timedelta(seconds=20))
 
+    opts = _normalize_quiz_options(quiz.get("options_json"), quiz["quiz_type"])
     stored_file = attempt["stored_file"]
     file_name = attempt["file_name"]
     if file and file.filename:
+        if not opts["allow_file_upload"]:
+            conn.close()
+            raise HTTPException(status_code=400, detail="File upload is disabled for this quiz by the instructor.")
         raw_bytes = await file.read()
         if len(raw_bytes) > 15 * 1024 * 1024:
             conn.close()
@@ -4052,6 +4115,9 @@ async def submit_quiz_attempt(
         file_name = os.path.basename(file.filename)
         stored_file = f"quiz_sub_{quiz_id}_{user['id']}_{uuid.uuid4().hex[:6]}_{file_name}"
         cache_storage.save_file_bytes(stored_file, file_name, file.content_type or "application/octet-stream", raw_bytes, db_conn=conn)
+    elif opts["allow_file_upload"] and opts["require_file_upload"] and not auto_submitted and not stored_file:
+        conn.close()
+        raise HTTPException(status_code=400, detail="Instructor requires a solution file upload for this quiz.")
 
     try:
         qs = json.loads(quiz["questions_json"] or "[]")
@@ -4060,7 +4126,7 @@ async def submit_quiz_attempt(
         qs, ans = [], {}
 
     auto_score = _auto_score_mcqs(qs, ans)
-    has_manual = any(q.get("type", "mcq") != "mcq" for q in qs) or quiz["quiz_type"] in ("file", "short_answer", "mixed")
+    has_manual = any(q.get("type", "mcq") != "mcq" for q in qs) or opts["allow_file_upload"] or quiz["quiz_type"] in ("file", "short_answer", "mixed")
     final_status = "auto_submitted" if (auto_submitted or is_late) else ("submitted" if has_manual else "graded")
 
     cursor.execute("""
@@ -4071,12 +4137,13 @@ async def submit_quiz_attempt(
     """, (answers_json, stored_file, file_name, auto_score, final_status, now.strftime("%Y-%m-%d %H:%M:%S"), attempt["id"]))
     conn.commit()
     conn.close()
+    show_score = opts["show_instant_result"] and auto_score is not None and not has_manual
     return {
         "success": True,
-        "score": auto_score,
+        "score": auto_score if opts["show_instant_result"] else None,
         "total_marks": quiz["total_marks"],
         "status": final_status,
-        "message": "Quiz submitted successfully!" + (f" Auto-graded MCQ score: {auto_score}/{quiz['total_marks']}" if auto_score is not None and not has_manual else " Sent to instructor for review."),
+        "message": "Quiz submitted successfully!" + (f" Auto-graded MCQ score: {auto_score}/{quiz['total_marks']}" if show_score else " Sent to instructor for review."),
     }
 
 
