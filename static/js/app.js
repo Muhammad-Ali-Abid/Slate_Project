@@ -4360,16 +4360,50 @@ const app = {
   },
 
   async loadManageCRs() {
-    const res = await fetch('/api/sections/students?section=CS-5A');
-    const students = await res.json();
+    const courseSelect = document.getElementById('cr-course-filter');
+    const secSelect = document.getElementById('cr-section-filter');
+    const countBadge = document.getElementById('cr-student-count-badge');
+
+    // Populate subject filter options once if empty
+    if (courseSelect && courseSelect.options.length <= 1) {
+      let courses = this.courses || [];
+      if (!courses.length) {
+        try {
+          const cRes = await fetch('/api/courses');
+          if (cRes.ok) courses = await cRes.json();
+        } catch (e) {}
+      }
+      const role = this.currentUser?.role;
+      const defaultLabel = role === 'teacher' ? 'All My Subjects' : 'All Subjects (Department)';
+      courseSelect.innerHTML = `<option value="">${defaultLabel}</option>` +
+        courses.map(c => `<option value="${c.id}">${this.escapeHtml(c.code)} — ${this.escapeHtml(c.title)} (Sem ${c.semester})</option>`).join('');
+    }
+
+    const params = new URLSearchParams();
+    if (courseSelect && courseSelect.value) params.set('course_id', courseSelect.value);
+    if (secSelect && secSelect.value && secSelect.value !== 'All') params.set('section', secSelect.value);
+
+    const qs = params.toString();
+    const res = await fetch(`/api/sections/students${qs ? '?' + qs : ''}`);
+    const students = res.ok ? await res.json() : [];
+
+    if (countBadge) {
+      countBadge.textContent = `${students.length} Student${students.length === 1 ? '' : 's'}`;
+    }
 
     const tbody = document.getElementById('cr-management-table-body');
+    if (!students.length) {
+      tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;padding:24px;color:var(--secondary);">No enrolled students found for the selected subject/section.</td></tr>`;
+      return;
+    }
+
     tbody.innerHTML = students.map(st => `
       <tr>
-        <td><strong>${st.identifier}</strong></td>
-        <td>${st.full_name}</td>
-        <td>${st.email}</td>
-        <td>${st.phone || '-'}</td>
+        <td><strong>${this.escapeHtml(st.identifier)}</strong></td>
+        <td>${this.escapeHtml(st.full_name)}</td>
+        <td>${st.course_code ? `<span class="badge badge-primary">${this.escapeHtml(st.course_code)}</span>` : '—'}</td>
+        <td>Sem ${st.semester || '-'} &bull; Sec ${this.escapeHtml(st.section || '-')}</td>
+        <td>${this.escapeHtml(st.email)}</td>
         <td>
           <span class="badge ${st.is_cr ? 'badge-warning' : 'badge-primary'}">
             ${st.is_cr ? 'Class Representative (CR)' : 'Regular Student'}
@@ -4383,7 +4417,7 @@ const app = {
       </tr>
     `).join('');
 
-    lucide.createIcons();
+    if (window.lucide) lucide.createIcons();
   },
 
   async toggleCRStatus(studentId, newStatus) {

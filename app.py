@@ -3087,15 +3087,59 @@ def grade_submission(submission_id: int, req: GradeSubmissionRequest, user: dict
 # 9. CLASS REPRESENTATIVE (CR) GOVERNANCE
 # -------------------------------------------------------------
 @app.get("/api/sections/students")
-def get_section_students(section: str = "CS-5A", user: dict = Depends(require_role(["teacher", "hod", "admin"]))):
+def get_section_students(
+    course_id: Optional[int] = None,
+    section: Optional[str] = None,
+    user: dict = Depends(require_role(["teacher", "hod", "admin"]))
+):
     conn = database.get_db()
     cursor = conn.cursor()
-    cursor.execute("""
-        SELECT id, identifier, full_name, email, role, is_cr, section, semester, phone
-        FROM users
-        WHERE role IN ('student', 'cr') AND section = ?
-        ORDER BY full_name ASC
-    """, (section,))
+    sec_filter = section.strip() if section and section.strip() not in ("", "All", "CS-5A") else None
+
+    if course_id is not None:
+        query = """
+            SELECT DISTINCT u.id, u.identifier, u.full_name, u.email, u.role, u.is_cr,
+                   u.section, u.semester, u.phone, c.code AS course_code, c.title AS course_title
+            FROM enrollments e
+            JOIN users u ON e.student_id = u.id
+            JOIN courses c ON e.course_id = c.id
+            WHERE u.role IN ('student', 'cr') AND e.course_id = ?
+        """
+        params: List[Any] = [course_id]
+        if sec_filter:
+            query += " AND UPPER(u.section) = UPPER(?)"
+            params.append(sec_filter)
+        query += " ORDER BY u.semester ASC, u.section ASC, u.full_name ASC"
+        cursor.execute(query, tuple(params))
+    elif user["role"] == "teacher":
+        query = """
+            SELECT DISTINCT u.id, u.identifier, u.full_name, u.email, u.role, u.is_cr,
+                   u.section, u.semester, u.phone, c.code AS course_code, c.title AS course_title
+            FROM enrollments e
+            JOIN users u ON e.student_id = u.id
+            JOIN courses c ON e.course_id = c.id
+            WHERE u.role IN ('student', 'cr') AND c.teacher_id = ?
+        """
+        params = [user["id"]]
+        if sec_filter:
+            query += " AND UPPER(u.section) = UPPER(?)"
+            params.append(sec_filter)
+        query += " ORDER BY u.semester ASC, u.section ASC, u.full_name ASC"
+        cursor.execute(query, tuple(params))
+    else:
+        query = """
+            SELECT id, identifier, full_name, email, role, is_cr, section, semester, phone,
+                   '' AS course_code, '' AS course_title
+            FROM users
+            WHERE role IN ('student', 'cr')
+        """
+        params = []
+        if sec_filter:
+            query += " AND UPPER(section) = UPPER(?)"
+            params.append(sec_filter)
+        query += " ORDER BY semester ASC, section ASC, full_name ASC"
+        cursor.execute(query, tuple(params))
+
     students = [dict(row) for row in cursor.fetchall()]
     conn.close()
     return students
