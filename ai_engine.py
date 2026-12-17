@@ -84,6 +84,19 @@ AI_STARTER_TRANSITIONS = (
     "firstly,", "secondly,", "thirdly,", "finally,", "as a result,"
 )
 
+MODERN_LLM_LEXEMES = {
+    "ensuring", "enabling", "enhancing", "facilitating", "streamlining", "optimizing",
+    "leveraging", "fostering", "mitigating", "addressing", "integrating", "demonstrating",
+    "highlighting", "underscoring", "emphasizing", "utilizing", "transforming", "empowering",
+    "crucial", "essential", "vital", "pivotal", "paramount", "comprehensive", "robust",
+    "scalable", "seamless", "seamlessly", "transformative", "innovative", "multifaceted",
+    "significant", "significantly", "effectively", "increasingly", "notably", "thereby",
+    "moreover", "furthermore", "additionally", "consequently", "ultimately", "overall",
+    "landscape", "framework", "ecosystem", "paradigm", "capabilities", "efficiency",
+    "potential", "various", "diverse", "numerous", "stakeholders", "actionable",
+    "insights", "reliability", "adaptability", "sustainability", "effectiveness",
+}
+
 SUPPORTED_EXTENSIONS = [".pdf", ".docx", ".doc", ".txt"]
 MAX_FILE_SIZE_BYTES = 20 * 1024 * 1024  # 20 MB
 
@@ -463,13 +476,33 @@ def analyze_text_for_ai(text: str, threshold_pct: float = 20.0, filename: str = 
             reasons.append("Generic encyclopedic assertion structure")
 
         # Balanced antithesis ("While X, Y" / "Not only X, but also Y")
-        if s_lower.startswith("while ") or "not only " in s_lower and "but also" in s_lower:
-            score += 18
+        if s_lower.startswith("while ") or ("not only " in s_lower and "but also" in s_lower):
+            score += 20
             reasons.append("Balanced LLM antithesis phrasing")
+
+        # Modern LLM lexeme density in sentence
+        s_words = re.findall(r"\b[a-z]{4,}\b", s_lower)
+        llm_hits = sum(1 for w in s_words if w in MODERN_LLM_LEXEMES)
+        if llm_hits >= 2:
+            score += 28 + min(25, (llm_hits - 2) * 12)
+            reasons.append(f"High modern LLM lexical density ({llm_hits} markers)")
+        elif llm_hits == 1:
+            score += 14
+
+        # Participial/rhetorical LLM templates ("by enabling...", "from X to Y", triadic lists)
+        if re.search(r"\bby\s+[a-z]+ing\b", s_lower):
+            score += 14
+            reasons.append("Participial 'by + -ing' synthetic clause")
+        if re.search(r"\bfrom\s+[^,.;]{3,35}\s+to\s+[^,.;]{3,35}", s_lower):
+            score += 14
+            reasons.append("Symmetric 'from X to Y' range framing")
+        if re.search(r"\b[a-z]+\s*,\s+[a-z]+(?:\s+[a-z]+)?\s*,\s+and\s+[a-z]+\b", s_lower):
+            score += 14
+            reasons.append("Triadic parallel enumeration")
 
         sentence_ai_prob = min(98, max(5, score))
 
-        if sentence_ai_prob >= 35:
+        if sentence_ai_prob >= 30:
             synthetic_sentence_count += 1
             flagged_sections.append({
                 "sentence": s,
@@ -480,34 +513,47 @@ def analyze_text_for_ai(text: str, threshold_pct: float = 20.0, filename: str = 
     # 4. Document-level statistical signals (modern LLMs avoid clichés but keep uniform cadence & zero specificity)
     text_lower = text.lower()
     has_markdown_ai_structure = bool(re.search(r"(\*\*[^*]{3,40}:\*\*|^\s*[-*•]\s+\*\*|\n\d+\.\s+\*\*)", text, re.MULTILINE))
+    colon_headings = len(re.findall(r"(?:^|\n)\s*(?:[-*•]|\d+[.)])?\s*[A-Z][A-Za-z0-9 &/\-]{2,45}:\s+[A-Z]", text))
     contractions = len(re.findall(r"\b[a-z]+'(t|s|re|ve|ll|d|m)\b", text_lower))
-    first_person_grounding = len(re.findall(r"\b(i|we|our|my|myself|observed|implemented|encountered|tested|measured|debugged)\b", text_lower))
+    first_person_grounding = len(re.findall(r"\b(i|we|our|my|myself|observed|encountered|debugged)\b", text_lower))
     numeric_evidence = len(re.findall(r"\b\d+(?:\.\d+)?%?\b", text))
+
+    doc_llm_hits = sum(1 for w in lower_words if w in MODERN_LLM_LEXEMES)
+    llm_density_pct = (doc_llm_hits / max(total_word_count, 1)) * 100.0
+    nominalizations = sum(1 for w in lower_words if re.search(r"(?:tion|ment|ity|ness|ance|ence)$", w))
+    nominal_ratio = nominalizations / max(total_word_count, 1)
 
     # Calculate overall AI percentage
     base_fraction = synthetic_sentence_count / max(len(sentences), 1)
     transition_ratio = transition_starters / max(len(sentences), 1)
     encyclopedic_ratio = generic_encyclopedic_hits / max(len(sentences), 1)
 
-    burstiness_penalty = max(0.0, (55 - burstiness_score) * 0.55)
-    vocab_penalty = max(0.0, (52 - vocab_score) * 0.45)
-    structure_bonus = 18.0 if has_markdown_ai_structure else 0.0
-    transition_bonus = min(22.0, transition_ratio * 55.0)
+    burstiness_penalty = max(0.0, (60 - burstiness_score) * 0.6)
+    vocab_penalty = max(0.0, (55 - vocab_score) * 0.4)
+    structure_bonus = 20.0 if (has_markdown_ai_structure or colon_headings >= 2) else (10.0 if colon_headings == 1 else 0.0)
+    transition_bonus = min(20.0, transition_ratio * 55.0)
     encyclopedic_bonus = min(18.0, encyclopedic_ratio * 45.0)
-    impersonal_bonus = 12.0 if (total_word_count >= 60 and contractions == 0 and first_person_grounding == 0) else 0.0
-    human_grounding_credit = min(22.0, first_person_grounding * 3.5 + contractions * 3.0 + min(3, numeric_evidence) * 2.5)
+    llm_lexeme_bonus = min(38.0, max(0.0, (llm_density_pct - 1.2) * 8.5))
+    nominal_bonus = min(14.0, max(0.0, (nominal_ratio - 0.08) * 140.0))
+    impersonal_bonus = 10.0 if (total_word_count >= 60 and contractions == 0 and first_person_grounding == 0) else 0.0
+
+    # Only credit human grounding when modern LLM lexeme density is low
+    grounding_scale = 1.0 if llm_density_pct < 3.0 else 0.25
+    human_grounding_credit = min(14.0, (first_person_grounding * 2.5 + contractions * 2.5 + min(3, numeric_evidence) * 1.5)) * grounding_scale
 
     raw_ai_pct = (
-        (base_fraction * 68.0)
+        (base_fraction * 62.0)
         + burstiness_penalty
         + vocab_penalty
         + structure_bonus
         + transition_bonus
         + encyclopedic_bonus
+        + llm_lexeme_bonus
+        + nominal_bonus
         + impersonal_bonus
         - human_grounding_credit
     )
-    overall_ai_pct = round(min(96.0, max(4.0, raw_ai_pct)), 1)
+    overall_ai_pct = round(min(97.0, max(4.0, raw_ai_pct)), 1)
     human_pct = round(100.0 - overall_ai_pct, 1)
 
     if overall_ai_pct < 20.0:
