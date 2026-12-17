@@ -49,6 +49,8 @@ async def add_security_headers(request: Request, call_next):
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    if request.url.path.startswith("/static/"):
+        response.headers.setdefault("Cache-Control", "public, max-age=3600")
     return response
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -3188,6 +3190,9 @@ def toggle_cr(req: ToggleCRRequest, user: dict = Depends(require_role(["teacher"
 # -------------------------------------------------------------
 @app.get("/api/announcements")
 def get_announcements(user: dict = Depends(get_current_user)):
+    cached = cache_storage.cache_get("announcements:all")
+    if cached is not None:
+        return cached
     conn = database.get_db()
     cursor = conn.cursor()
     cursor.execute("""
@@ -3199,6 +3204,7 @@ def get_announcements(user: dict = Depends(get_current_user)):
     """)
     announcements = [dict(row) for row in cursor.fetchall()]
     conn.close()
+    cache_storage.cache_set("announcements:all", announcements, ttl=60)
     return announcements
 
 @app.post("/api/announcements")
@@ -3218,6 +3224,7 @@ def create_announcement(req: CreateAnnouncementRequest, user: dict = Depends(get
 
     conn.commit()
     conn.close()
+    cache_storage.cache_delete("announcements:all")
     cache_storage.cache_invalidate_prefix(f"courses:{user['role']}:{user['id']}")
     return {"success": True, "message": "Announcement published successfully to Slate portal!"}
 
@@ -3431,6 +3438,9 @@ def get_fee_voucher(user: dict = Depends(require_role(["student", "cr"]))):
 # -------------------------------------------------------------
 @app.get("/api/teachers")
 def get_teachers(user: dict = Depends(get_current_user)):
+    cached = cache_storage.cache_get("teachers:directory")
+    if cached is not None:
+        return cached
     conn = database.get_db()
     cursor = conn.cursor()
     cursor.execute("""
@@ -3446,6 +3456,7 @@ def get_teachers(user: dict = Depends(get_current_user)):
         t["courses"] = [dict(c) for c in cursor.fetchall()]
 
     conn.close()
+    cache_storage.cache_set("teachers:directory", teachers, ttl=300)
     return teachers
 
 

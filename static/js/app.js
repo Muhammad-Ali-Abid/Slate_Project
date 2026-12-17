@@ -52,11 +52,13 @@ const app = {
   // -------------------------------------------------------------
   clientCacheGet(key, ttlMs = 120000) {
     try {
-      const raw = localStorage.getItem(`slate_cache_${key}`);
+      const uid = this.currentUser?.id || 'anon';
+      const storageKey = `slate_cache_${uid}_${key}`;
+      const raw = localStorage.getItem(storageKey);
       if (!raw) return null;
       const parsed = JSON.parse(raw);
       if (Date.now() - parsed.ts > ttlMs) {
-        localStorage.removeItem(`slate_cache_${key}`);
+        localStorage.removeItem(storageKey);
         return null;
       }
       return parsed.data;
@@ -67,7 +69,8 @@ const app = {
 
   clientCacheSet(key, data) {
     try {
-      localStorage.setItem(`slate_cache_${key}`, JSON.stringify({ ts: Date.now(), data }));
+      const uid = this.currentUser?.id || 'anon';
+      localStorage.setItem(`slate_cache_${uid}_${key}`, JSON.stringify({ ts: Date.now(), data }));
     } catch {}
   },
 
