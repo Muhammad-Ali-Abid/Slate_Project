@@ -6216,7 +6216,8 @@ ${inner}
       window.opener.app.showToast(data.message || 'Quiz submitted!', 'success');
       window.opener.app.loadQuizzes();
     }
-    document.body.innerHTML = '<div style="display:flex;flex-direction:column;align-items:center;justify-content:center;height:100vh;text-align:center;padding:24px;"><h2>' + (isAuto ? 'Quiz Auto-Submitted' : 'Quiz Submitted Successfully') + '</h2><p style="color:#94A3B8;margin:10px 0 20px;">' + (data.message || '') + '</p><button onclick="window.close()" style="background:#2563EB;color:#fff;border:none;padding:10px 22px;border-radius:8px;cursor:pointer;">Close Window</button></div>';
+    const escHtml = s => String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+    document.body.innerHTML = '<div style="display:flex;flex-direction:column;align-items:center;justify-content:center;height:100vh;text-align:center;padding:24px;"><h2>' + (isAuto ? 'Quiz Auto-Submitted' : 'Quiz Submitted Successfully') + '</h2><p style="color:#94A3B8;margin:10px 0 20px;">' + escHtml(data.message || '') + '</p><button onclick="window.close()" style="background:#2563EB;color:#fff;border:none;padding:10px 22px;border-radius:8px;cursor:pointer;">Close Window</button></div>';
   }
 
   async function recordStrike(reason) {

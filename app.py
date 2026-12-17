@@ -1304,7 +1304,7 @@ async def submit_assignment_file(
     Section 3: File-based submission with automatic threshold enforcement.
     """
     file_bytes = await file.read()
-    filename = file.filename or "Submitted_Document"
+    filename = os.path.basename(file.filename or "Submitted_Document")
 
     # Extract text
     try:
@@ -3786,6 +3786,15 @@ async def create_quiz(
     conn = database.get_db()
     cursor = conn.cursor()
 
+    cursor.execute("SELECT id, teacher_id FROM courses WHERE id = ?", (course_id,))
+    course_row = cursor.fetchone()
+    if not course_row:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Course not found.")
+    if user["role"] == "teacher" and course_row["teacher_id"] != user["id"]:
+        conn.close()
+        raise HTTPException(status_code=403, detail="Unauthorized: You can only schedule quizzes for your own courses.")
+
     attachment_file = None
     attachment_filename = None
     if file and file.filename:
@@ -3826,11 +3835,28 @@ async def create_quiz(
 def download_quiz_attachment(quiz_id: int, user: dict = Depends(get_current_user)):
     conn = database.get_db()
     cursor = conn.cursor()
-    cursor.execute("SELECT attachment_file, attachment_filename FROM quizzes WHERE id = ?", (quiz_id,))
+    cursor.execute("""
+        SELECT q.course_id, q.teacher_id, q.start_time, q.attachment_file, q.attachment_filename,
+               c.teacher_id AS course_teacher_id
+        FROM quizzes q
+        JOIN courses c ON q.course_id = c.id
+        WHERE q.id = ?
+    """, (quiz_id,))
     q = cursor.fetchone()
     if not q or not q["attachment_file"]:
         conn.close()
         raise HTTPException(status_code=404, detail="Quiz attachment not found.")
+    if user["role"] in ("student", "cr"):
+        cursor.execute("SELECT id FROM enrollments WHERE student_id = ? AND course_id = ?", (user["id"], q["course_id"]))
+        if not cursor.fetchone():
+            conn.close()
+            raise HTTPException(status_code=403, detail="You are not enrolled in this course.")
+        if datetime.now() < _parse_quiz_dt(str(q["start_time"])):
+            conn.close()
+            raise HTTPException(status_code=403, detail="Quiz question paper is locked until the scheduled start time.")
+    elif user["role"] == "teacher" and q["teacher_id"] != user["id"] and q["course_teacher_id"] != user["id"]:
+        conn.close()
+        raise HTTPException(status_code=403, detail="Unauthorized: You do not own this quiz.")
     persisted = cache_storage.load_file_bytes(q["attachment_file"], db_conn=conn)
     conn.close()
     if not persisted:
@@ -4059,6 +4085,19 @@ def get_quiz_submissions(quiz_id: int, user: dict = Depends(require_role(["teach
     conn = database.get_db()
     cursor = conn.cursor()
     cursor.execute("""
+        SELECT q.teacher_id, c.teacher_id AS course_teacher_id
+        FROM quizzes q
+        JOIN courses c ON q.course_id = c.id
+        WHERE q.id = ?
+    """, (quiz_id,))
+    q = cursor.fetchone()
+    if not q:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Quiz not found.")
+    if user["role"] == "teacher" and q["teacher_id"] != user["id"] and q["course_teacher_id"] != user["id"]:
+        conn.close()
+        raise HTTPException(status_code=403, detail="Unauthorized: You can only view submissions for your own quizzes.")
+    cursor.execute("""
         SELECT qa.*, u.identifier AS roll_no, u.full_name AS student_name, u.section, u.semester
         FROM quiz_attempts qa
         JOIN users u ON qa.student_id = u.id
@@ -4080,6 +4119,23 @@ def grade_quiz_attempt(
     conn = database.get_db()
     cursor = conn.cursor()
     cursor.execute("""
+        SELECT qa.id, q.total_marks, q.teacher_id, c.teacher_id AS course_teacher_id
+        FROM quiz_attempts qa
+        JOIN quizzes q ON qa.quiz_id = q.id
+        JOIN courses c ON q.course_id = c.id
+        WHERE qa.id = ?
+    """, (attempt_id,))
+    att = cursor.fetchone()
+    if not att:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Quiz attempt not found.")
+    if user["role"] == "teacher" and att["teacher_id"] != user["id"] and att["course_teacher_id"] != user["id"]:
+        conn.close()
+        raise HTTPException(status_code=403, detail="Unauthorized: You can only grade attempts for your own quizzes.")
+    if score < 0 or score > float(att["total_marks"] or 100):
+        conn.close()
+        raise HTTPException(status_code=400, detail=f"Score must be between 0 and {att['total_marks']}.")
+    cursor.execute("""
         UPDATE quiz_attempts SET score = ?, feedback = ?, status = 'graded' WHERE id = ?
     """, (score, feedback.strip(), attempt_id))
     conn.commit()
@@ -4091,12 +4147,21 @@ def grade_quiz_attempt(
 def download_quiz_attempt_file(attempt_id: int, user: dict = Depends(get_current_user)):
     conn = database.get_db()
     cursor = conn.cursor()
-    cursor.execute("SELECT student_id, stored_file, file_name FROM quiz_attempts WHERE id = ?", (attempt_id,))
+    cursor.execute("""
+        SELECT qa.student_id, qa.stored_file, qa.file_name, q.teacher_id, c.teacher_id AS course_teacher_id
+        FROM quiz_attempts qa
+        JOIN quizzes q ON qa.quiz_id = q.id
+        JOIN courses c ON q.course_id = c.id
+        WHERE qa.id = ?
+    """, (attempt_id,))
     att = cursor.fetchone()
     if not att or not att["stored_file"]:
         conn.close()
         raise HTTPException(status_code=404, detail="Submitted quiz file not found.")
     if user["role"] in ("student", "cr") and att["student_id"] != user["id"]:
+        conn.close()
+        raise HTTPException(status_code=403, detail="Unauthorized.")
+    if user["role"] == "teacher" and att["teacher_id"] != user["id"] and att["course_teacher_id"] != user["id"]:
         conn.close()
         raise HTTPException(status_code=403, detail="Unauthorized.")
     persisted = cache_storage.load_file_bytes(att["stored_file"], db_conn=conn)
