@@ -1,104 +1,104 @@
-# Slate
+# Slate — Department of Intelligent Systems Academic Portal
 
-A modern, enterprise-grade academic platform built in accordance with [`idea.md`](idea.md), [`update1.txt`](update1.txt), and [`update2.txt`](update2.txt).
-
----
-
-## 🏛️ Platform Overview
-
-**Slate** is a refined academic workspace featuring a clean SaaS design language:
-- **Design Identity:** Deep Navy Slate (`#1E334A`), Slate (`#526579`), and Cobalt Blue Accent (`#2563EB`) with consistent hover & interactive feedback.
-- **Backend:** Python 3.13 + FastAPI with SQLite persistent storage and ReportLab PDF generation.
-- **Frontend:** Single-page dashboard architecture with responsive sidebar, dynamic modular routing, full-screen virtual classroom, drag-and-drop PDF/DOCX/TXT AI scanner, and print layouts (`@media print`).
+**Slate** is a full-stack university academic management and virtual classroom portal built with **FastAPI**, **Neon PostgreSQL**, **Redis**, **Vercel Blob**, and a responsive vanilla JavaScript/CSS dual-tier sidebar interface.
 
 ---
 
-## 🚀 Key Feature Enhancements (Update 1)
+## Key Features
 
-### 1. Authentication & Centralized Role-Based Access Control (RBAC)
-- **Login & Sign-Up:** Secure user registration and authentication for Students, Faculty, HODs, and Administrators.
-- **Session Management:** Secure token validation on every backend route, session persistence, and logout functionality.
-- **Backend RBAC:** Protected API routes and resources enforced via `require_role(...)` dependencies.
-- **Persona Quick Switcher:** Seamless 1-click persona switching in the top navigation bar for testing all 5 roles.
+### Role-Based Access Control (RBAC)
+Slate enforces strict token-based authentication (`Bearer` / `slate_token`) across five institutional roles:
+- **Student (`student`)** — View enrolled courses, weekly learning modules, timetable, assignments, subject-wise attendance, admit cards, transcripts, fee ledger, and join live virtual classes.
+- **Class Representative (`cr`)** — All student capabilities plus section-level submission tracking and class coordination tools.
+- **Faculty / Teacher (`teacher`)** — Manage course modules & real file uploads, create and grade assignments with AI originality checks, mark attendance, host live WebRTC virtual classes, view section-grouped enrolled student rosters, and appoint/revoke CRs.
+- **Head of Department (`hod`)** — Department-wide academic overview, confidential student complaint inbox, admit card eligibility overrides, attendance edits, live class monitoring, and account creation/credential management.
+- **Administrator (`admin`)** — Full portal governance, semester enrollment window & offered-course publishing, fee challan management, and user account/credential administration.
 
-### 2. Online Virtual Classroom & Live Class Sessions
-- **Live Class Hosting:** Teachers can schedule or start immediate interactive virtual classes associated with their courses.
-- **Audio & Video Controls:** Camera toggle, microphone mute/unmute, and screen-sharing support.
-- **In-Class Live Chat & Roster:** Real-time participant roster and persistent in-class chat messages.
-- **Universal Monitoring Access:**
-  - Administrators can enter any ongoing online class institution-wide.
-  - HODs can enter any ongoing class within their academic department.
-  - Monitoring access is independent of teacher invitations and places observers in silent monitoring mode.
-  - Participant roster clearly distinguishes between **Host / Faculty**, **Student**, and **Observer (HOD / Admin)**.
-
-### 3. File-Based Document & Assignment AI Detection
-- **Multi-Format Document Extraction:** Direct file upload support for `.pdf`, `.docx`, `.doc`, and `.txt`.
-- **Text-Based Input Replaced:** Dedicated drag-and-drop file upload zone.
-- **Comprehensive Detection Metrics:**
-  1. Overall AI-generated content probability percentage.
-  2. Estimated Human-written content percentage.
-  3. Official classification:
-     - **Low AI indicators** (`< 20%`)
-     - **Moderate AI indicators** (`20% - 50%`)
-     - **High AI indicators** (`> 50%`)
-  4. Flagged synthetic passages with probability scores and rationale.
-  5. Probabilistic estimate disclaimer notice.
-- **Threshold Enforcement:** Submissions exceeding the instructor's allowed threshold (e.g. `20%`) are strictly blocked from upload.
-- **Instant Sample Testing:** 1-click sample file loader (`Sample_Human_Report.docx` vs. `Sample_AI_Essay.docx`) for testing.
-
-### 4. Semester Course Enrollment (Administrator Controlled)
-- **Enrollment Availability Control:** Enrollment remains completely closed and disabled until officially enabled by the Administrator.
-- **Contextual Tooltip:** Hovering over the disabled enrollment option displays an informative message explaining the official opening date.
-- **Course Issuance:** Administrator can publish and issue upcoming semester courses (`Spring 2027`) to the academic catalog.
-- **Student Registration:** Once enabled, students can browse offered courses with credit hours and faculty, and register with a single click.
-
-### 5. Centralized Admit Card Management & HOD Eligibility Overrides
-- **Dual Slip Tabs:** Separate access for **Midterm Examination** and **Final-Term Examination** admit cards.
-- **Examination Fee Rules:**
-  - **Midterm Admit Card:** Does **NOT** require fee payment! Students with $\ge 75\%$ attendance can access and print midterm admit cards even if their fees are unpaid.
-  - **Final-Term Admit Card:** Strictly requires cleared semester fee payment AND $\ge 75\%$ attendance.
-- **HOD Eligibility Overrides & Audit Trail:**
-  - HOD (and Administrator) can grant individual eligibility exceptions for attendance deficiencies ($< 75\%$) or fee restrictions.
-  - Overrides apply per student with a mandatory justification reason, authorizer identity, and timestamp logged in the official audit trail.
-
-### 6. Clean, Professional User Interface
-- De-cluttered dashboard prioritizing active courses, live class alerts, and high-impact metric cards.
-- Grouped, organized sidebar navigation.
-- Consistent typography and Lucide iconography.
+### Academic & Classroom Modules
+- **Course Content & Rich File Viewer**: Supports `.pptx` slide decks (Vercel Blob + Office Online Viewer), `.pdf` inline viewing, `.ipynb` Jupyter Notebook cell rendering, and `.py` / `.csv` / `.txt` previews, both in-modal and in a dedicated new window.
+- **Live Virtual Classroom (WebRTC)**:
+  - Teacher-initiated live sessions (classes remain offline until started by the instructor).
+  - Pre-join camera & microphone prompt before entering.
+  - Host media controls to restrict or allow participant mic, camera, and screen sharing.
+  - Real-time peer signaling, participant roster cleanup on leave, and Enter-to-send classroom chat.
+- **AI Document Integrity Engine (`ai_engine.py`)**: Analyzes `.pdf`, `.docx`, `.doc`, and `.txt` assignment submissions for AI-generated content probability against configurable thresholds.
+- **Automated Timetable & PDF Generation**:
+  - Program-, semester-, and section-aware timetable (`BSES` / `BSRAI`) with merged time-slot spans.
+  - Server-side ReportLab PDF generation for **Admit Cards** and **Academic Transcripts**.
+- **Security & Account Recovery**:
+  - Admin/HOD-only account provisioning (no public self-signup).
+  - In-profile password change (`POST /api/profile/change-password`) with current-password verification.
+  - 6-digit password reset flow (`POST /api/auth/forgot-password` & `POST /api/auth/reset-password`) with optional SMTP delivery.
+  - Security response headers (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`) and authenticated API protection.
 
 ---
 
-## 👥 Five Role-Based Personas (RBAC)
+## Architecture & Project Structure
 
-| Role | Persona Name | Identifier / Roll No | Special Privileges |
-|---|---|---|---|
-| **Student** | Bilal Ahmed | `FA22-BCS-042` | Access weekly modules, attend virtual classes, upload assignment files with AI checks, check grades & feedback, view timetable, download Midterm/Final Admit Cards, Transcripts, and Fee Vouchers, register for next semester courses, lodge complaints to HOD. |
-| **Class Representative (CR)** | Ayesha Malik | `FA22-BCS-089` | Full student capabilities plus the **CR Announcements Desk**. Restricted from altering grades or course settings. |
-| **Faculty / Professor** | Dr. Asim Farooq | `EMP-CS-101` | Host and schedule live virtual classes, upload weekly modules, create assignments with custom AI thresholds, grade submissions, manage section CRs. |
-| **Head of Department (HOD)** | Dr. M. Haris | `HOD-CS-001` | Universal monitoring of departmental live classes, review student grievances, manage admit card eligibility overrides with audit trail logging, appoint department CRs. |
-| **Administrator** | Registrar Admin | `ADMIN-SLATE-01` | Platform-wide virtual class monitoring, semester enrollment window activation, course issuance, admit card platform release. |
-
----
-
-## 🚀 How to Run the Application
-
-### Option 1: 1-Click Launch (Windows)
-Double-click [`run.bat`](run.bat).
-
-### Option 2: Terminal Command
-Run the launcher in your terminal:
-```powershell
-python run.py
+```text
+Project/
+├── api/
+│   └── index.py            # Vercel serverless FastAPI entrypoint
+├── static/
+│   ├── css/
+│   │   └── styles.css      # Dual-tier sidebar, modals, tables, and responsive UI styles
+│   └── js/
+│       └── app.js          # Frontend SPA controller, WebRTC client, and API bindings
+├── templates/
+│   └── index.html          # Main application shell, auth gate, views, and modals
+├── app.py                  # FastAPI backend routes, RBAC, PDF & file serving
+├── database.py             # Neon PostgreSQL connection pool & schema initialization
+├── cache_storage.py        # Redis caching & Neon stored_files persistence layer
+├── ai_engine.py            # Text extraction & AI-content detection engine
+├── requirements.txt        # Python dependencies
+└── vercel.json             # Vercel routing & Python build configuration
 ```
-Open your browser and navigate to:
-**[http://localhost:8000](http://localhost:8000)**
 
 ---
 
-## 🧪 Verification & Automated Testing
+## Tech Stack
 
-To run the automated 8-part verification test suite:
-```powershell
-python test_system.py
+| Layer | Technology |
+| :--- | :--- |
+| **Backend** | Python 3.13, FastAPI, Pydantic v2, Uvicorn |
+| **Database** | Neon PostgreSQL (`psycopg2-binary` pooled connections) |
+| **Cache & File Storage** | Redis (`redis`), Vercel Blob, PostgreSQL `stored_files` |
+| **Document Processing** | ReportLab (PDF export), `pypdf`, `python-docx` |
+| **Frontend** | HTML5, CSS3, Vanilla JavaScript, Lucide Icons, WebRTC |
+| **Deployment** | Vercel (`@vercel/python` via `api/index.py`) |
+
+---
+
+## Local Development Setup
+
+### 1. Clone & Install Dependencies
+```bash
+git clone https://github.com/Muhammad-Ali-Abid/Slate_Project.git
+cd Slate_Project
+pip install -r requirements.txt
 ```
-The test suite verifies authentication, virtual classroom hosting, observer monitoring, file-based AI detection, semester enrollment controls, fee rules, and HOD overrides with 100% success.
+
+### 2. Configure Environment Variables
+Create a `.env` file in the project root with your connection strings:
+```env
+DATABASE_URL=postgresql://<user>:<password>@<neon-host>/<db>?sslmode=require
+STORAGE_REDIS_URL=rediss://default:<password>@<redis-host>:<port>
+BLOB_READ_WRITE_TOKEN=<vercel-blob-token>
+
+# Optional SMTP for Forgot Password email delivery
+SMTP_HOST=smtp.example.com
+SMTP_PORT=587
+SMTP_USER=noreply@example.com
+SMTP_PASS=<smtp-password>
+```
+
+### 3. Run the Server
+```bash
+uvicorn app:app --host 127.0.0.1 --port 8000 --reload
+```
+Then open `http://127.0.0.1:8000` in your browser.
+
+---
+
+## Deployment (Vercel)
+The repository includes `vercel.json` and `api/index.py` for zero-config Vercel Python deployment. Set `DATABASE_URL`, `STORAGE_REDIS_URL`, and `BLOB_READ_WRITE_TOKEN` (plus optional `SMTP_*` variables) in your Vercel Project Environment Variables before deploying.

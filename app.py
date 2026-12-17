@@ -42,6 +42,15 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    return response
+
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
 TEMPLATES_DIR = os.path.join(BASE_DIR, "templates")
@@ -492,8 +501,11 @@ def forgot_password(req: ForgotPasswordRequest):
         "message": f"Verification code sent to {_mask_email(user['email'])}. Valid for 15 minutes."
     }
     if not email_sent:
-        resp["verification_code"] = code
-        resp["message"] = f"SMTP not configured — use recovery code {code} for {_mask_email(user['email'])} (valid 15 min)."
+        if os.environ.get("SLATE_DEV_MODE") == "1":
+            resp["verification_code"] = code
+            resp["message"] = f"DEV MODE: use recovery code {code} for {_mask_email(user['email'])} (valid 15 min)."
+        else:
+            resp["message"] = f"Email delivery is not configured on this server. Please contact your department Admin or HOD to reset the password for {_mask_email(user['email'])}."
     return resp
 
 
@@ -1241,13 +1253,16 @@ def get_class_signals(class_id: int, since_id: int = 0, user: dict = Depends(get
 async def scan_file_ai(
     file: UploadFile = File(...),
     assignment_id: Optional[str] = Form(None),
-    custom_threshold: Optional[float] = Form(None)
+    custom_threshold: Optional[float] = Form(None),
+    user: dict = Depends(get_current_user)
 ):
     """
     Processes uploaded academic document (.pdf, .docx, .doc, .txt) and runs AI detection analysis.
     """
     content_bytes = await file.read()
-    filename = file.filename or "Uploaded_Document"
+    if len(content_bytes) > 10 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Uploaded file exceeds 10 MB limit.")
+    filename = os.path.basename(file.filename or "Uploaded_Document")
 
     # 1. Document text extraction (pass content_type for resilient PDF matching)
     try:
@@ -3172,7 +3187,7 @@ def toggle_cr(req: ToggleCRRequest, user: dict = Depends(require_role(["teacher"
 # 10. ANNOUNCEMENTS (CR, TEACHER, HOD, ADMIN)
 # -------------------------------------------------------------
 @app.get("/api/announcements")
-def get_announcements():
+def get_announcements(user: dict = Depends(get_current_user)):
     conn = database.get_db()
     cursor = conn.cursor()
     cursor.execute("""
@@ -3415,7 +3430,7 @@ def get_fee_voucher(user: dict = Depends(require_role(["student", "cr"]))):
 # 13. FACULTY DIRECTORY & USER PROFILE
 # -------------------------------------------------------------
 @app.get("/api/teachers")
-def get_teachers():
+def get_teachers(user: dict = Depends(get_current_user)):
     conn = database.get_db()
     cursor = conn.cursor()
     cursor.execute("""

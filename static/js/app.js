@@ -179,7 +179,7 @@ const app = {
         'modal-attendance-detail', 'modal-faculty-detail', 'modal-inspect-submission',
         'modal-submit-assignment', 'modal-hod-override', 'modal-create-class',
         'modal-create-assignment', 'modal-grade-submission', 'modal-complaint',
-        'modal-hod-resolve', 'modal-announcement', 'modal-add-module', 'modal-auth'
+        'modal-hod-resolve', 'modal-announcement', 'modal-add-module'
       ];
       for (const id of modalIds) {
         const el = document.getElementById(id);
@@ -547,77 +547,6 @@ const app = {
     }
 
     if (window.lucide) lucide.createIcons();
-  },
-
-  showAuthModal(mode = 'login') {
-    this.toggleAuthMode(mode);
-    document.getElementById('modal-auth').style.display = 'flex';
-  },
-
-  toggleAuthMode(mode) {
-    const isLogin = mode === 'login';
-    document.getElementById('auth-modal-title').textContent = isLogin ? 'Sign In to Slate' : 'Create Slate Account';
-    document.getElementById('auth-login-form').style.display = isLogin ? 'block' : 'none';
-    document.getElementById('auth-signup-form').style.display = isLogin ? 'none' : 'block';
-  },
-
-  async handleAuthLogin(e) {
-    e.preventDefault();
-    const identifier = document.getElementById('login-identifier').value;
-    const password = document.getElementById('login-password').value;
-
-    try {
-      const res = await fetch('/api/auth/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ identifier, password })
-      });
-      const data = await res.json();
-      if (res.ok) {
-        if (data.token) localStorage.setItem('slate_token', data.token);
-        this.currentUser = data.user;
-        this.showToast(data.message, 'success');
-        this.closeModal('modal-auth');
-        this.updateUserUI();
-        await this.loadEnrollmentStatusBadge();
-        await this.navigateTo('dashboard');
-      } else {
-        this.showToast(data.detail || "Invalid credentials", 'error');
-      }
-    } catch (err) {
-      this.showToast("Login error", 'error');
-    }
-  },
-
-  async handleAuthSignup(e) {
-    e.preventDefault();
-    const full_name = document.getElementById('signup-name').value;
-    const identifier = document.getElementById('signup-identifier').value;
-    const email = document.getElementById('signup-email').value;
-    const password = document.getElementById('signup-password').value;
-    const role = document.getElementById('signup-role').value;
-
-    try {
-      const res = await fetch('/api/auth/signup', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ full_name, identifier, email, password, role })
-      });
-      const data = await res.json();
-      if (res.ok) {
-        if (data.token) localStorage.setItem('slate_token', data.token);
-        this.currentUser = data.user;
-        this.showToast(data.message, 'success');
-        this.closeModal('modal-auth');
-        this.updateUserUI();
-        await this.loadEnrollmentStatusBadge();
-        await this.navigateTo('dashboard');
-      } else {
-        this.showToast(data.detail || "Sign-up failed", 'error');
-      }
-    } catch (err) {
-      this.showToast("Sign-up error", 'error');
-    }
   },
 
   // -------------------------------------------------------------
