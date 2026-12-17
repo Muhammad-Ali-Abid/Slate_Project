@@ -214,6 +214,10 @@ class UpdateProfileRequest(BaseModel):
     office_hours: Optional[str] = None
     bio: Optional[str] = None
 
+class ChangePasswordRequest(BaseModel):
+    current_password: str
+    new_password: str
+
 class CreateClassRequest(BaseModel):
     course_id: int
     title: str
@@ -3517,6 +3521,34 @@ def update_profile(req: UpdateProfileRequest, user: dict = Depends(get_current_u
     conn.close()
     cache_storage.cache_invalidate_prefix(f"courses:{user['role']}:{user['id']}")
     return {"success": True, "message": "Profile updated successfully."}
+
+@app.post("/api/profile/change-password")
+def change_profile_password(req: ChangePasswordRequest, user: dict = Depends(get_current_user)):
+    new_pwd = (req.new_password or "").strip()
+    if len(new_pwd) < 4:
+        raise HTTPException(status_code=400, detail="New password must be at least 4 characters long.")
+
+    conn = database.get_db()
+    cursor = conn.cursor()
+    cursor.execute("SELECT password, password_hash FROM users WHERE id = ?", (user["id"],))
+    row = cursor.fetchone()
+    if not row:
+        conn.close()
+        raise HTTPException(status_code=404, detail="User account not found.")
+
+    cur_hash = hash_password(req.current_password)
+    if cur_hash != row["password_hash"] and req.current_password != row["password"]:
+        conn.close()
+        raise HTTPException(status_code=400, detail="Current password is incorrect.")
+
+    new_hash = hash_password(new_pwd)
+    cursor.execute(
+        "UPDATE users SET password = ?, password_hash = ? WHERE id = ?",
+        (new_pwd, new_hash, user["id"]),
+    )
+    conn.commit()
+    conn.close()
+    return {"success": True, "message": "Password changed successfully."}
 
 @app.get("/api/timetable")
 def get_timetable(user: dict = Depends(get_current_user)):

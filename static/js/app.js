@@ -4504,6 +4504,39 @@ const app = {
     }
   },
 
+  async handleChangePassword(e) {
+    e.preventDefault();
+    const current_password = document.getElementById('profile-current-password').value;
+    const new_password = document.getElementById('profile-new-password').value;
+    const confirm_password = document.getElementById('profile-confirm-password').value;
+
+    if (new_password !== confirm_password) {
+      this.showToast("New password and confirmation do not match.", 'error');
+      return;
+    }
+    if (new_password.trim().length < 4) {
+      this.showToast("New password must be at least 4 characters.", 'error');
+      return;
+    }
+
+    try {
+      const res = await fetch('/api/profile/change-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ current_password, new_password })
+      });
+      const data = await res.json();
+      if (res.ok) {
+        this.showToast(data.message || "Password updated successfully.", 'success');
+        document.getElementById('profile-password-form').reset();
+      } else {
+        this.showToast(data.detail || "Failed to update password.", 'error');
+      }
+    } catch (err) {
+      this.showToast("Failed to update password.", 'error');
+    }
+  },
+
   async showCreateAssignmentModal() {
     if (!this.courses || this.courses.length === 0) {
       const cRes = await fetch('/api/courses');

@@ -131,10 +131,6 @@
       </div>
 
       <div class="rail-footer">
-        <button type="button" class="rail-item" style="margin-left: 0; width: 100%; border-radius: 8px; padding: 7px 10px;" onclick="app.showAuthModal('login')" title="Sign In / Sign Up">
-          <i data-lucide="log-in"></i>
-          <span>Sign In</span>
-        </button>
         <button type="button" id="btn-sidebar-logout" class="rail-item" style="margin-left: 0; width: 100%; border-radius: 8px; padding: 7px 10px;" onclick="app.handleLogout()" title="Log Out">
           <i data-lucide="log-out"></i>
           <span>Log Out</span>
@@ -1302,6 +1298,45 @@
 
             <div style="display: flex; justify-content: flex-end;">
               <button type="submit" class="btn btn-accent">Save Changes</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="card" style="max-width: 780px; margin-top: 20px;">
+          <h3 style="font-size: 16px; margin-bottom: 6px;">Change Account Password</h3>
+          <p class="text-secondary" style="font-size: 12.5px; margin-bottom: 16px;">Update your login password. You will use your new password on your next sign-in.</p>
+          <form id="profile-password-form" onsubmit="app.handleChangePassword(event)">
+            <div class="form-group">
+              <label class="form-label">Current Password</label>
+              <div style="position: relative;">
+                <input type="password" id="profile-current-password" class="form-input" style="padding-right: 38px;" required placeholder="Enter current password">
+                <button type="button" onclick="app.togglePasswordVisibility('profile-current-password', this)" title="Show / Hide Password" style="position: absolute; right: 8px; top: 50%; transform: translateY(-50%); background: transparent; border: none; color: var(--text-secondary); cursor: pointer; padding: 4px; display: flex; align-items: center;">
+                  <i data-lucide="eye" style="width: 16px; height: 16px;"></i>
+                </button>
+              </div>
+            </div>
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px;">
+              <div class="form-group">
+                <label class="form-label">New Password</label>
+                <div style="position: relative;">
+                  <input type="password" id="profile-new-password" class="form-input" style="padding-right: 38px;" required minlength="4" placeholder="At least 4 characters">
+                  <button type="button" onclick="app.togglePasswordVisibility('profile-new-password', this)" title="Show / Hide Password" style="position: absolute; right: 8px; top: 50%; transform: translateY(-50%); background: transparent; border: none; color: var(--text-secondary); cursor: pointer; padding: 4px; display: flex; align-items: center;">
+                    <i data-lucide="eye" style="width: 16px; height: 16px;"></i>
+                  </button>
+                </div>
+              </div>
+              <div class="form-group">
+                <label class="form-label">Confirm New Password</label>
+                <div style="position: relative;">
+                  <input type="password" id="profile-confirm-password" class="form-input" style="padding-right: 38px;" required minlength="4" placeholder="Re-enter new password">
+                  <button type="button" onclick="app.togglePasswordVisibility('profile-confirm-password', this)" title="Show / Hide Password" style="position: absolute; right: 8px; top: 50%; transform: translateY(-50%); background: transparent; border: none; color: var(--text-secondary); cursor: pointer; padding: 4px; display: flex; align-items: center;">
+                    <i data-lucide="eye" style="width: 16px; height: 16px;"></i>
+                  </button>
+                </div>
+              </div>
+            </div>
+            <div style="display: flex; justify-content: flex-end;">
+              <button type="submit" class="btn btn-primary">Update Password</button>
             </div>
           </form>
         </div>
