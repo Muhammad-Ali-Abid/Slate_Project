@@ -21,7 +21,7 @@ TABLES_WITH_SERIAL_ID = {
     "offered_courses", "student_course_enrollments", "admit_card_settings",
     "admit_card_overrides", "fee_records", "announcements", "complaints",
     "transcripts", "attendance_logs", "module_progress", "faculty_consultations",
-    "timetable_entries", "class_signals", "password_resets",
+    "timetable_entries", "class_signals", "password_resets", "quizzes", "quiz_attempts",
 }
 
 
@@ -473,6 +473,42 @@ def create_schema(conn: PgConnectionWrapper):
         expires_at TIMESTAMP NOT NULL,
         used INTEGER DEFAULT 0,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS quizzes (
+        id SERIAL PRIMARY KEY,
+        course_id INTEGER NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+        teacher_id INTEGER NOT NULL REFERENCES users(id),
+        title TEXT NOT NULL,
+        instructions TEXT DEFAULT '',
+        quiz_type TEXT NOT NULL DEFAULT 'mcq',
+        questions_json TEXT DEFAULT '[]',
+        attachment_file TEXT,
+        attachment_filename TEXT,
+        start_time TIMESTAMP NOT NULL,
+        end_time TIMESTAMP NOT NULL,
+        duration_minutes INTEGER NOT NULL DEFAULT 20,
+        total_marks REAL DEFAULT 10.0,
+        max_violations INTEGER DEFAULT 3,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS quiz_attempts (
+        id SERIAL PRIMARY KEY,
+        quiz_id INTEGER NOT NULL REFERENCES quizzes(id) ON DELETE CASCADE,
+        student_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        started_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        expires_at TIMESTAMP NOT NULL,
+        submitted_at TIMESTAMP,
+        answers_json TEXT DEFAULT '{}',
+        stored_file TEXT,
+        file_name TEXT,
+        score REAL,
+        status TEXT DEFAULT 'in_progress',
+        violation_count INTEGER DEFAULT 0,
+        violation_log_json TEXT DEFAULT '[]',
+        feedback TEXT DEFAULT '',
+        UNIQUE(quiz_id, student_id)
     );
     """)
     conn.commit()

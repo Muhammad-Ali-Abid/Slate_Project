@@ -22,6 +22,10 @@ Slate enforces strict token-based authentication (`Bearer` / `slate_token`) acro
   - Host media controls to restrict or allow participant mic, camera, and screen sharing.
   - Real-time peer signaling, participant roster cleanup on leave, and Enter-to-send classroom chat.
 - **AI Document Integrity Engine (`ai_engine.py`)**: Analyzes `.pdf`, `.docx`, `.doc`, and `.txt` assignment submissions for AI-generated content probability against configurable thresholds.
+- **Scheduled Online Proctored Quizzes**:
+  - Teachers can schedule quizzes with exact open/close windows, duration timers, and multiple formats (**MCQs**, **Short Answer**, **File Upload**, or **Mixed** + optional question paper attachment).
+  - Students can only attempt quizzes within the scheduled window in a **dedicated fullscreen anti-cheat window** that blocks copy/cut/paste, right-click, `PrintScreen`/`F12`/DevTools/screenshot shortcuts, tracks tab switches, window blur, and fullscreen exits, watermarks the screen, and auto-submits when time expires or maximum strikes are reached.
+  - Automatic grading for MCQs and instructor grading + proctoring log review for file/short-answer submissions.
 - **Automated Timetable & PDF Generation**:
   - Program-, semester-, and section-aware timetable (`BSES` / `BSRAI`) with merged time-slot spans.
   - Server-side ReportLab PDF generation for **Admit Cards** and **Academic Transcripts**.

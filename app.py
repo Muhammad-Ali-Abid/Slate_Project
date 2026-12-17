@@ -3649,3 +3649,462 @@ def download_timetable_pdf(user: dict = Depends(get_current_user)):
         media_type="application/pdf",
         headers={"Content-Disposition": f'attachment; filename="{persisted["filename"]}"'}
     )
+
+
+# -------------------------------------------------------------
+# 15. SCHEDULED ONLINE QUIZZES & ANTI-CHEAT PROCTORING
+# -------------------------------------------------------------
+def _parse_quiz_dt(dt_str: str) -> datetime:
+    s = (dt_str or "").strip().replace("T", " ")
+    if len(s) == 16:
+        s += ":00"
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
+        try:
+            return datetime.strptime(s[:19], fmt)
+        except ValueError:
+            pass
+    return datetime.fromisoformat(s[:19])
+
+
+def _auto_score_mcqs(questions: List[Dict[str, Any]], answers: Dict[str, Any]) -> Optional[float]:
+    mcq_qs = [q for q in questions if q.get("type", "mcq") == "mcq"]
+    if not mcq_qs:
+        return None
+    earned = 0.0
+    for idx, q in enumerate(questions):
+        if q.get("type", "mcq") != "mcq":
+            continue
+        qid = str(q.get("id", idx))
+        chosen = answers.get(qid)
+        if chosen is not None and str(chosen) == str(q.get("correct_index")):
+            earned += float(q.get("points", 1) or 1)
+    return round(earned, 2)
+
+
+@app.get("/api/quizzes")
+def list_quizzes(user: dict = Depends(get_current_user)):
+    conn = database.get_db()
+    cursor = conn.cursor()
+    role = user.get("role", "student")
+    now = datetime.now()
+
+    if role in ("student", "cr"):
+        cursor.execute("""
+            SELECT q.id, q.course_id, q.teacher_id, q.title, q.instructions, q.quiz_type,
+                   q.attachment_filename, q.start_time, q.end_time, q.duration_minutes,
+                   q.total_marks, q.max_violations, q.created_at,
+                   c.code AS course_code, c.title AS course_title,
+                   u.full_name AS teacher_name,
+                   qa.id AS attempt_id, qa.status AS attempt_status, qa.score AS attempt_score,
+                   qa.violation_count, qa.started_at AS attempt_started_at,
+                   qa.expires_at AS attempt_expires_at, qa.submitted_at AS attempt_submitted_at,
+                   qa.feedback AS attempt_feedback
+            FROM quizzes q
+            JOIN courses c ON q.course_id = c.id
+            JOIN enrollments e ON e.course_id = c.id AND e.student_id = ?
+            LEFT JOIN users u ON q.teacher_id = u.id
+            LEFT JOIN quiz_attempts qa ON qa.quiz_id = q.id AND qa.student_id = ?
+            ORDER BY q.start_time DESC, q.id DESC
+        """, (user["id"], user["id"]))
+    elif role == "teacher":
+        cursor.execute("""
+            SELECT q.*, c.code AS course_code, c.title AS course_title,
+                   u.full_name AS teacher_name,
+                   (SELECT COUNT(*) FROM quiz_attempts qa WHERE qa.quiz_id = q.id) AS attempt_count
+            FROM quizzes q
+            JOIN courses c ON q.course_id = c.id
+            LEFT JOIN users u ON q.teacher_id = u.id
+            WHERE q.teacher_id = ? OR c.teacher_id = ?
+            ORDER BY q.start_time DESC, q.id DESC
+        """, (user["id"], user["id"]))
+    else:
+        cursor.execute("""
+            SELECT q.*, c.code AS course_code, c.title AS course_title,
+                   u.full_name AS teacher_name,
+                   (SELECT COUNT(*) FROM quiz_attempts qa WHERE qa.quiz_id = q.id) AS attempt_count
+            FROM quizzes q
+            JOIN courses c ON q.course_id = c.id
+            LEFT JOIN users u ON q.teacher_id = u.id
+            ORDER BY q.start_time DESC, q.id DESC
+        """)
+
+    rows = [dict(r) for r in cursor.fetchall()]
+    conn.close()
+
+    for r in rows:
+        try:
+            st = _parse_quiz_dt(str(r["start_time"]))
+            en = _parse_quiz_dt(str(r["end_time"]))
+            if now < st:
+                r["window_status"] = "upcoming"
+            elif now <= en:
+                r["window_status"] = "active"
+            else:
+                r["window_status"] = "closed"
+        except Exception:
+            r["window_status"] = "active"
+        r["start_time"] = str(r["start_time"]).replace(" ", "T")[:16]
+        r["end_time"] = str(r["end_time"]).replace(" ", "T")[:16]
+    return rows
+
+
+@app.post("/api/quizzes")
+async def create_quiz(
+    course_id: int = Form(...),
+    title: str = Form(...),
+    instructions: str = Form(""),
+    quiz_type: str = Form("mcq"),
+    start_time: str = Form(...),
+    end_time: str = Form(...),
+    duration_minutes: int = Form(20),
+    total_marks: float = Form(10.0),
+    max_violations: int = Form(3),
+    questions_json: str = Form("[]"),
+    file: Optional[UploadFile] = File(None),
+    user: dict = Depends(require_role(["teacher", "hod", "admin"]))
+):
+    try:
+        st_dt = _parse_quiz_dt(start_time)
+        en_dt = _parse_quiz_dt(end_time)
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid start or end date/time format.")
+    if en_dt <= st_dt:
+        raise HTTPException(status_code=400, detail="End time must be after start time.")
+    if duration_minutes < 1 or duration_minutes > 300:
+        raise HTTPException(status_code=400, detail="Duration must be between 1 and 300 minutes.")
+
+    try:
+        parsed_qs = json.loads(questions_json or "[]")
+        if not isinstance(parsed_qs, list):
+            parsed_qs = []
+    except Exception:
+        parsed_qs = []
+
+    if quiz_type in ("mcq", "short_answer", "mixed") and not parsed_qs and not (file and file.filename):
+        raise HTTPException(status_code=400, detail="Add at least one question or upload a quiz file.")
+
+    conn = database.get_db()
+    cursor = conn.cursor()
+
+    attachment_file = None
+    attachment_filename = None
+    if file and file.filename:
+        raw_bytes = await file.read()
+        if len(raw_bytes) > 15 * 1024 * 1024:
+            conn.close()
+            raise HTTPException(status_code=413, detail="Quiz attachment exceeds 15 MB limit.")
+        attachment_filename = os.path.basename(file.filename)
+        attachment_file = f"quiz_prompt_{uuid.uuid4().hex[:8]}_{attachment_filename}"
+        cache_storage.save_file_bytes(
+            attachment_file,
+            attachment_filename,
+            file.content_type or "application/octet-stream",
+            raw_bytes,
+            db_conn=conn,
+        )
+
+    cursor.execute("""
+        INSERT INTO quizzes (
+            course_id, teacher_id, title, instructions, quiz_type, questions_json,
+            attachment_file, attachment_filename, start_time, end_time,
+            duration_minutes, total_marks, max_violations
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """, (
+        course_id, user["id"], title.strip(), instructions.strip(), quiz_type,
+        json.dumps(parsed_qs), attachment_file, attachment_filename,
+        st_dt.strftime("%Y-%m-%d %H:%M:%S"), en_dt.strftime("%Y-%m-%d %H:%M:%S"),
+        duration_minutes, total_marks, max(1, min(10, max_violations))
+    ))
+    quiz_id = cursor.lastrowid
+    conn.commit()
+    conn.close()
+    return {"success": True, "quiz_id": quiz_id, "message": f"Quiz '{title.strip()}' scheduled successfully."}
+
+
+@app.get("/api/quizzes/{quiz_id}/attachment")
+def download_quiz_attachment(quiz_id: int, user: dict = Depends(get_current_user)):
+    conn = database.get_db()
+    cursor = conn.cursor()
+    cursor.execute("SELECT attachment_file, attachment_filename FROM quizzes WHERE id = ?", (quiz_id,))
+    q = cursor.fetchone()
+    if not q or not q["attachment_file"]:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Quiz attachment not found.")
+    persisted = cache_storage.load_file_bytes(q["attachment_file"], db_conn=conn)
+    conn.close()
+    if not persisted:
+        raise HTTPException(status_code=404, detail="Attachment bytes not found.")
+    return Response(
+        content=persisted["data"],
+        media_type=persisted["content_type"] or "application/octet-stream",
+        headers={"Content-Disposition": f'inline; filename="{q["attachment_filename"] or persisted["filename"]}"'},
+    )
+
+
+@app.post("/api/quizzes/{quiz_id}/start")
+def start_quiz_attempt(quiz_id: int, user: dict = Depends(require_role(["student", "cr"]))):
+    conn = database.get_db()
+    cursor = conn.cursor()
+    cursor.execute("""
+        SELECT q.*, c.code AS course_code, c.title AS course_title
+        FROM quizzes q
+        JOIN courses c ON q.course_id = c.id
+        WHERE q.id = ?
+    """, (quiz_id,))
+    quiz = cursor.fetchone()
+    if not quiz:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Quiz not found.")
+
+    cursor.execute("SELECT id FROM enrollments WHERE student_id = ? AND course_id = ?", (user["id"], quiz["course_id"]))
+    if not cursor.fetchone():
+        conn.close()
+        raise HTTPException(status_code=403, detail="You are not enrolled in this course.")
+
+    now = datetime.now()
+    st_dt = _parse_quiz_dt(str(quiz["start_time"]))
+    en_dt = _parse_quiz_dt(str(quiz["end_time"]))
+
+    if now < st_dt:
+        conn.close()
+        raise HTTPException(status_code=403, detail=f"Quiz opens at {st_dt.strftime('%Y-%m-%d %H:%M')}. You cannot attempt it early.")
+    if now > en_dt:
+        conn.close()
+        raise HTTPException(status_code=403, detail="The scheduled quiz window has ended.")
+
+    cursor.execute("SELECT * FROM quiz_attempts WHERE quiz_id = ? AND student_id = ?", (quiz_id, user["id"]))
+    attempt = cursor.fetchone()
+
+    if attempt:
+        if attempt["status"] != "in_progress":
+            conn.close()
+            raise HTTPException(status_code=400, detail="You have already submitted this quiz.")
+        exp_dt = _parse_quiz_dt(str(attempt["expires_at"]))
+        if now >= exp_dt:
+            cursor.execute(
+                "UPDATE quiz_attempts SET status = 'auto_submitted', submitted_at = ? WHERE id = ?",
+                (now.strftime("%Y-%m-%d %H:%M:%S"), attempt["id"])
+            )
+            conn.commit()
+            conn.close()
+            raise HTTPException(status_code=403, detail="Your allotted quiz time has expired.")
+        attempt_id = attempt["id"]
+        remaining_seconds = max(1, int((exp_dt - now).total_seconds()))
+        violation_count = attempt["violation_count"] or 0
+    else:
+        exp_dt = min(now + timedelta(minutes=int(quiz["duration_minutes"])), en_dt)
+        cursor.execute("""
+            INSERT INTO quiz_attempts (quiz_id, student_id, started_at, expires_at, status)
+            VALUES (?, ?, ?, ?, 'in_progress')
+        """, (quiz_id, user["id"], now.strftime("%Y-%m-%d %H:%M:%S"), exp_dt.strftime("%Y-%m-%d %H:%M:%S")))
+        attempt_id = cursor.lastrowid
+        conn.commit()
+        remaining_seconds = max(1, int((exp_dt - now).total_seconds()))
+        violation_count = 0
+
+    conn.close()
+
+    try:
+        raw_qs = json.loads(quiz["questions_json"] or "[]")
+    except Exception:
+        raw_qs = []
+
+    sanitized_qs = []
+    for idx, q in enumerate(raw_qs):
+        sanitized_qs.append({
+            "id": q.get("id", idx),
+            "type": q.get("type", "mcq"),
+            "question": q.get("question", ""),
+            "options": q.get("options", []),
+            "points": q.get("points", 1),
+        })
+
+    return {
+        "attempt_id": attempt_id,
+        "quiz_id": quiz["id"],
+        "course_code": quiz["course_code"],
+        "course_title": quiz["course_title"],
+        "title": quiz["title"],
+        "instructions": quiz["instructions"],
+        "quiz_type": quiz["quiz_type"],
+        "questions": sanitized_qs,
+        "has_attachment": bool(quiz["attachment_file"]),
+        "attachment_filename": quiz["attachment_filename"],
+        "duration_minutes": quiz["duration_minutes"],
+        "total_marks": quiz["total_marks"],
+        "max_violations": quiz["max_violations"] or 3,
+        "violation_count": violation_count,
+        "remaining_seconds": remaining_seconds,
+        "student_name": user["full_name"],
+        "student_identifier": user["identifier"],
+    }
+
+
+@app.post("/api/quizzes/{quiz_id}/violation")
+def log_quiz_violation(
+    quiz_id: int,
+    reason: str = Form("tab_switch"),
+    answers_json: str = Form("{}"),
+    user: dict = Depends(require_role(["student", "cr"]))
+):
+    conn = database.get_db()
+    cursor = conn.cursor()
+    cursor.execute("SELECT max_violations, questions_json, quiz_type FROM quizzes WHERE id = ?", (quiz_id,))
+    quiz = cursor.fetchone()
+    cursor.execute("SELECT * FROM quiz_attempts WHERE quiz_id = ? AND student_id = ?", (quiz_id, user["id"]))
+    attempt = cursor.fetchone()
+    if not quiz or not attempt or attempt["status"] != "in_progress":
+        conn.close()
+        return {"violation_count": 0, "auto_submitted": False}
+
+    try:
+        logs = json.loads(attempt["violation_log_json"] or "[]")
+    except Exception:
+        logs = []
+    logs.append({"reason": reason[:60], "at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")})
+    new_count = (attempt["violation_count"] or 0) + 1
+    max_v = quiz["max_violations"] or 3
+    auto_submit = new_count >= max_v
+
+    if auto_submit:
+        try:
+            qs = json.loads(quiz["questions_json"] or "[]")
+            ans = json.loads(answers_json or "{}")
+        except Exception:
+            qs, ans = [], {}
+        auto_score = _auto_score_mcqs(qs, ans)
+        cursor.execute("""
+            UPDATE quiz_attempts
+            SET violation_count = ?, violation_log_json = ?, answers_json = ?,
+                score = COALESCE(?, score), status = 'auto_submitted', submitted_at = ?
+            WHERE id = ?
+        """, (new_count, json.dumps(logs), answers_json, auto_score, datetime.now().strftime("%Y-%m-%d %H:%M:%S"), attempt["id"]))
+    else:
+        cursor.execute("""
+            UPDATE quiz_attempts SET violation_count = ?, violation_log_json = ? WHERE id = ?
+        """, (new_count, json.dumps(logs), attempt["id"]))
+
+    conn.commit()
+    conn.close()
+    return {"violation_count": new_count, "max_violations": max_v, "auto_submitted": auto_submit}
+
+
+@app.post("/api/quizzes/{quiz_id}/submit")
+async def submit_quiz_attempt(
+    quiz_id: int,
+    answers_json: str = Form("{}"),
+    auto_submitted: bool = Form(False),
+    file: Optional[UploadFile] = File(None),
+    user: dict = Depends(require_role(["student", "cr"]))
+):
+    conn = database.get_db()
+    cursor = conn.cursor()
+    cursor.execute("SELECT * FROM quizzes WHERE id = ?", (quiz_id,))
+    quiz = cursor.fetchone()
+    cursor.execute("SELECT * FROM quiz_attempts WHERE quiz_id = ? AND student_id = ?", (quiz_id, user["id"]))
+    attempt = cursor.fetchone()
+
+    if not quiz or not attempt:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Quiz attempt not found.")
+    if attempt["status"] != "in_progress":
+        conn.close()
+        return {"success": True, "already_submitted": True, "score": attempt["score"], "status": attempt["status"], "message": "Quiz already submitted."}
+
+    now = datetime.now()
+    exp_dt = _parse_quiz_dt(str(attempt["expires_at"]))
+    is_late = now > (exp_dt + timedelta(seconds=20))
+
+    stored_file = attempt["stored_file"]
+    file_name = attempt["file_name"]
+    if file and file.filename:
+        raw_bytes = await file.read()
+        if len(raw_bytes) > 15 * 1024 * 1024:
+            conn.close()
+            raise HTTPException(status_code=413, detail="Submitted file exceeds 15 MB limit.")
+        file_name = os.path.basename(file.filename)
+        stored_file = f"quiz_sub_{quiz_id}_{user['id']}_{uuid.uuid4().hex[:6]}_{file_name}"
+        cache_storage.save_file_bytes(stored_file, file_name, file.content_type or "application/octet-stream", raw_bytes, db_conn=conn)
+
+    try:
+        qs = json.loads(quiz["questions_json"] or "[]")
+        ans = json.loads(answers_json or "{}")
+    except Exception:
+        qs, ans = [], {}
+
+    auto_score = _auto_score_mcqs(qs, ans)
+    has_manual = any(q.get("type", "mcq") != "mcq" for q in qs) or quiz["quiz_type"] in ("file", "short_answer", "mixed")
+    final_status = "auto_submitted" if (auto_submitted or is_late) else ("submitted" if has_manual else "graded")
+
+    cursor.execute("""
+        UPDATE quiz_attempts
+        SET answers_json = ?, stored_file = ?, file_name = ?,
+            score = ?, status = ?, submitted_at = ?
+        WHERE id = ?
+    """, (answers_json, stored_file, file_name, auto_score, final_status, now.strftime("%Y-%m-%d %H:%M:%S"), attempt["id"]))
+    conn.commit()
+    conn.close()
+    return {
+        "success": True,
+        "score": auto_score,
+        "total_marks": quiz["total_marks"],
+        "status": final_status,
+        "message": "Quiz submitted successfully!" + (f" Auto-graded MCQ score: {auto_score}/{quiz['total_marks']}" if auto_score is not None and not has_manual else " Sent to instructor for review."),
+    }
+
+
+@app.get("/api/quizzes/{quiz_id}/submissions")
+def get_quiz_submissions(quiz_id: int, user: dict = Depends(require_role(["teacher", "hod", "admin"]))):
+    conn = database.get_db()
+    cursor = conn.cursor()
+    cursor.execute("""
+        SELECT qa.*, u.identifier AS roll_no, u.full_name AS student_name, u.section, u.semester
+        FROM quiz_attempts qa
+        JOIN users u ON qa.student_id = u.id
+        WHERE qa.quiz_id = ?
+        ORDER BY qa.submitted_at DESC NULLS LAST, qa.id DESC
+    """, (quiz_id,))
+    rows = [dict(r) for r in cursor.fetchall()]
+    conn.close()
+    return rows
+
+
+@app.post("/api/quizzes/attempts/{attempt_id}/grade")
+def grade_quiz_attempt(
+    attempt_id: int,
+    score: float = Form(...),
+    feedback: str = Form(""),
+    user: dict = Depends(require_role(["teacher", "hod", "admin"]))
+):
+    conn = database.get_db()
+    cursor = conn.cursor()
+    cursor.execute("""
+        UPDATE quiz_attempts SET score = ?, feedback = ?, status = 'graded' WHERE id = ?
+    """, (score, feedback.strip(), attempt_id))
+    conn.commit()
+    conn.close()
+    return {"success": True, "message": "Quiz grade saved."}
+
+
+@app.get("/api/quizzes/attempts/{attempt_id}/file")
+def download_quiz_attempt_file(attempt_id: int, user: dict = Depends(get_current_user)):
+    conn = database.get_db()
+    cursor = conn.cursor()
+    cursor.execute("SELECT student_id, stored_file, file_name FROM quiz_attempts WHERE id = ?", (attempt_id,))
+    att = cursor.fetchone()
+    if not att or not att["stored_file"]:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Submitted quiz file not found.")
+    if user["role"] in ("student", "cr") and att["student_id"] != user["id"]:
+        conn.close()
+        raise HTTPException(status_code=403, detail="Unauthorized.")
+    persisted = cache_storage.load_file_bytes(att["stored_file"], db_conn=conn)
+    conn.close()
+    if not persisted:
+        raise HTTPException(status_code=404, detail="File content not found.")
+    return Response(
+        content=persisted["data"],
+        media_type=persisted["content_type"] or "application/octet-stream",
+        headers={"Content-Disposition": f'attachment; filename="{att["file_name"] or persisted["filename"]}"'},
+    )

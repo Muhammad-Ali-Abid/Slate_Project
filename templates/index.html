@@ -181,6 +181,10 @@
             <i data-lucide="file-check"></i>
             <span>Assignments</span>
           </a>
+          <a class="nav-item" id="nav-quizzes" data-view="quizzes">
+            <i data-lucide="clipboard-check"></i>
+            <span>Online Quizzes</span>
+          </a>
           <a class="nav-item" id="nav-student-grades" data-view="grades">
             <i data-lucide="award"></i>
             <span>Grades</span>
@@ -255,6 +259,10 @@
             <a class="nav-item" data-view="teacher-grading">
               <i data-lucide="check-square"></i>
               <span>Submitted Assignments</span>
+            </a>
+            <a class="nav-item" data-view="quizzes">
+              <i data-lucide="clipboard-check"></i>
+              <span>Schedule &amp; Grade Quizzes</span>
             </a>
             <a class="nav-item" data-view="manage-crs">
               <i data-lucide="user-check"></i>
@@ -1342,6 +1350,21 @@
         </div>
       </section>
 
+      <!-- VIEW: ONLINE SCHEDULED QUIZZES -->
+      <section id="view-quizzes" class="page-view" style="display: none;">
+        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px; flex-wrap: wrap; gap: 12px;">
+          <div>
+            <h2>Scheduled Online Quizzes</h2>
+            <p class="text-secondary" style="font-size: 13px;">Timed, window-locked online quizzes with fullscreen anti-cheat proctoring.</p>
+          </div>
+          <button id="btn-open-create-quiz" class="btn btn-primary" style="display: none;" onclick="app.showCreateQuizModal()">
+            <i data-lucide="plus"></i>
+            <span>Schedule New Quiz</span>
+          </button>
+        </div>
+        <div id="quizzes-list-container" style="display: flex; flex-direction: column; gap: 16px;"></div>
+      </section>
+
     </main>
   </div>
 </div>
@@ -2153,11 +2176,115 @@
   </div>
 </div>
 
+<!-- SCHEDULE / CREATE QUIZ MODAL (TEACHER / HOD / ADMIN) -->
+<div id="modal-create-quiz" class="modal-overlay" style="display: none;">
+  <div class="modal-content" style="max-width: 780px;">
+    <div class="modal-header">
+      <div>
+        <h3 style="font-size: 16.5px;">Schedule Online Proctored Quiz</h3>
+        <p class="text-caption">Set an availability window, time limit, and format (MCQs, Short Answer, File Upload, or Mixed).</p>
+      </div>
+      <button class="btn btn-secondary" style="padding: 4px 8px; border: none;" onclick="app.closeModal('modal-create-quiz')">✕</button>
+    </div>
+    <div class="modal-body" style="max-height: 76vh; overflow-y: auto;">
+      <form id="create-quiz-form" onsubmit="app.handleCreateQuiz(event)">
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 14px;">
+          <div class="form-group">
+            <label class="form-label">Course</label>
+            <select id="quiz-course-id" class="form-select" required></select>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Quiz Format</label>
+            <select id="quiz-type" class="form-select" onchange="app.onQuizTypeChange()">
+              <option value="mcq">Multiple Choice Questions (Auto-Graded)</option>
+              <option value="short_answer">Short / Descriptive Questions</option>
+              <option value="file">File Upload Quiz (PDF / DOCX / Code)</option>
+              <option value="mixed">Mixed (MCQs + Short Answer / File Upload)</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Quiz Title</label>
+          <input type="text" id="quiz-title" class="form-input" placeholder="e.g. Quiz 01: Informed Search & A* Heuristics" required>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Instructions for Students</label>
+          <textarea id="quiz-instructions" class="form-textarea" rows="2" placeholder="Read carefully. Fullscreen mode is mandatory; tab switching or copy/paste triggers auto-submission."></textarea>
+        </div>
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 14px;">
+          <div class="form-group">
+            <label class="form-label">Window Opens (Start Time)</label>
+            <input type="datetime-local" id="quiz-start-time" class="form-input" required>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Window Closes (End Time)</label>
+            <input type="datetime-local" id="quiz-end-time" class="form-input" required>
+          </div>
+        </div>
+        <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 14px;">
+          <div class="form-group">
+            <label class="form-label">Duration Limit (Minutes)</label>
+            <input type="number" id="quiz-duration" class="form-input" min="1" max="300" value="20" required>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Total Marks</label>
+            <input type="number" id="quiz-total-marks" class="form-input" min="1" step="0.5" value="10" required>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Max Anti-Cheat Strikes</label>
+            <input type="number" id="quiz-max-violations" class="form-input" min="1" max="10" value="3" required>
+          </div>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Optional Question Paper / Prompt File (PDF, DOCX, TXT, IPYNB)</label>
+          <input type="file" id="quiz-attachment-file" class="form-input" accept=".pdf,.doc,.docx,.txt,.ipynb,.py,.zip">
+        </div>
+
+        <div id="quiz-questions-builder-wrap" style="border: 1px solid var(--border-color); border-radius: 8px; padding: 14px; background: #F8FAFC; margin-top: 8px;">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; gap: 8px; flex-wrap: wrap;">
+            <strong style="font-size: 13.5px;">Quiz Questions</strong>
+            <div style="display: flex; gap: 8px;">
+              <button type="button" class="btn btn-secondary" style="padding: 5px 10px; font-size: 12px;" onclick="app.addQuizQuestionRow('mcq')">+ Add MCQ</button>
+              <button type="button" class="btn btn-secondary" style="padding: 5px 10px; font-size: 12px;" onclick="app.addQuizQuestionRow('short_answer')">+ Add Short Answer</button>
+            </div>
+          </div>
+          <div id="quiz-questions-builder-list" style="display: flex; flex-direction: column; gap: 12px;"></div>
+        </div>
+
+        <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px;">
+          <button type="button" class="btn btn-secondary" onclick="app.closeModal('modal-create-quiz')">Cancel</button>
+          <button type="submit" class="btn btn-primary">Schedule Quiz</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- QUIZ SUBMISSIONS & PROCTORING REVIEW MODAL (TEACHER / HOD / ADMIN) -->
+<div id="modal-quiz-submissions" class="modal-overlay" style="display: none;">
+  <div class="modal-content" style="max-width: 900px;">
+    <div class="modal-header">
+      <div>
+        <h3 id="quiz-subs-title" style="font-size: 16.5px;">Quiz Submissions &amp; Proctoring Logs</h3>
+        <p id="quiz-subs-subtitle" class="text-caption"></p>
+      </div>
+      <button class="btn btn-secondary" style="padding: 4px 8px; border: none;" onclick="app.closeModal('modal-quiz-submissions')">✕</button>
+    </div>
+    <div id="quiz-subs-body" class="modal-body" style="max-height: 75vh; overflow-y: auto;"></div>
+    <div class="modal-footer">
+      <button type="button" class="btn btn-secondary" onclick="app.closeModal('modal-quiz-submissions')">Close</button>
+    </div>
+  </div>
+</div>
+
+<!-- FALLBACK FULLSCREEN PROCTORED QUIZ OVERLAY (IF POPUP IS BLOCKED) -->
+<div id="proctored-quiz-overlay" style="display: none; position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 99999; background: #0F172A; color: #F8FAFC; overflow-y: auto; user-select: none; -webkit-user-select: none;"></div>
+
 <!-- TOAST CONTAINER -->
 <div id="toast-container"></div>
 
 <!-- Slate Core Application Logic -->
-<script src="/static/js/app.js?v=15"></script>
+<script src="/static/js/app.js?v=16"></script>
 
 </body>
 </html>

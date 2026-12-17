@@ -594,6 +594,7 @@ const app = {
       'courses': 'Courses & Modules',
       'classes': 'Virtual Classroom',
       'assignments': 'Assignments',
+      'quizzes': 'Scheduled Online Quizzes',
       'grades': 'Grades',
       'attendance': 'Attendance',
       'timetable': 'Class Timetable',
@@ -629,6 +630,7 @@ const app = {
       'courses': 'courses',
       'classes': 'courses',
       'assignments': 'courses',
+      'quizzes': (this.currentUser?.role === 'teacher' ? 'desk' : 'courses'),
       'grades': 'courses',
       'attendance': 'attendance',
       'enrollment': 'records',
@@ -826,6 +828,9 @@ const app = {
         break;
       case 'assignments':
         await this.loadAssignments();
+        break;
+      case 'quizzes':
+        await this.loadQuizzes();
         break;
       case 'grades':
         await this.loadGrades();
@@ -5759,6 +5764,631 @@ const app = {
       toast.style.transition = 'opacity 0.3s ease';
       setTimeout(() => toast.remove(), 300);
     }, 4500);
+  },
+
+  // -------------------------------------------------------------
+  // 10. SCHEDULED ONLINE QUIZZES & FULLSCREEN ANTI-CHEAT PROCTORING
+  // -------------------------------------------------------------
+  async loadQuizzes() {
+    const role = this.currentUser?.role;
+    const isStaff = ['teacher', 'hod', 'admin'].includes(role);
+    const btnCreate = document.getElementById('btn-open-create-quiz');
+    if (btnCreate) btnCreate.style.display = isStaff ? 'inline-flex' : 'none';
+
+    const container = document.getElementById('quizzes-list-container');
+    if (!container) return;
+    container.innerHTML = `<div class="card" style="padding: 24px; text-align: center; color: var(--secondary);">Loading scheduled quizzes...</div>`;
+
+    try {
+      const res = await fetch('/api/quizzes');
+      const quizzes = res.ok ? await res.json() : [];
+      this.quizzesCache = quizzes;
+
+      if (!quizzes.length) {
+        container.innerHTML = `
+          <div class="card" style="padding: 36px; text-align: center;">
+            <i data-lucide="clipboard-check" style="width: 36px; height: 36px; color: var(--secondary); margin-bottom: 10px;"></i>
+            <h4>No Scheduled Quizzes Yet</h4>
+            <p class="text-secondary" style="font-size: 13px; margin-top: 6px;">${isStaff ? 'Click "Schedule New Quiz" to create a timed MCQ, short-answer, or file-upload quiz.' : 'No online quizzes have been scheduled for your enrolled courses yet.'}</p>
+          </div>
+        `;
+        if (window.lucide) lucide.createIcons();
+        return;
+      }
+
+      container.innerHTML = quizzes.map(q => {
+        const winBadge = q.window_status === 'active'
+          ? `<span class="badge badge-success">LIVE WINDOW</span>`
+          : (q.window_status === 'upcoming'
+            ? `<span class="badge badge-warning">UPCOMING</span>`
+            : `<span class="badge badge-secondary">WINDOW CLOSED</span>`);
+        const typeLabel = { mcq: 'MCQs', short_answer: 'Short Answer', file: 'File Upload', mixed: 'Mixed' }[q.quiz_type] || q.quiz_type;
+
+        let actionHtml = '';
+        if (isStaff) {
+          actionHtml = `
+            <button class="btn btn-accent" style="padding: 7px 14px; font-size: 12.5px;" onclick="app.openQuizSubmissions(${q.id})">
+              View Attempts &amp; Grade (${q.attempt_count || 0})
+            </button>
+          `;
+        } else {
+          const attStatus = q.attempt_status;
+          if (attStatus && attStatus !== 'in_progress') {
+            actionHtml = `
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <span class="badge ${attStatus === 'graded' ? 'badge-success' : 'badge-primary'}">${attStatus.replace('_', ' ').toUpperCase()}</span>
+                ${q.attempt_score !== null && q.attempt_score !== undefined ? `<strong style="font-size:13px;">Score: ${q.attempt_score} / ${q.total_marks}</strong>` : `<span style="font-size:12px;color:var(--secondary);">Pending Grading</span>`}
+                ${q.violation_count ? `<span class="badge badge-danger">${q.violation_count} Violation(s)</span>` : ''}
+              </div>
+            `;
+          } else if (q.window_status === 'active') {
+            actionHtml = `
+              <button class="btn btn-primary" style="padding: 8px 16px; font-size: 13px;" onclick="app.launchProctoredQuiz(${q.id})">
+                <i data-lucide="shield-check" style="width:15px;height:15px;"></i>
+                <span>${attStatus === 'in_progress' ? 'Resume Proctored Quiz' : 'Start Quiz (Fullscreen)'}</span>
+              </button>
+            `;
+          } else if (q.window_status === 'upcoming') {
+            actionHtml = `<span style="font-size:12.5px;color:var(--secondary);">Opens at ${this.escapeHtml(q.start_time.replace('T', ' '))}</span>`;
+          } else {
+            actionHtml = `<span class="badge badge-danger">Missed / Closed</span>`;
+          }
+        }
+
+        return `
+          <div class="card" style="padding: 18px;">
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;">
+              <div>
+                <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:6px;">
+                  <span class="badge badge-primary">${this.escapeHtml(q.course_code)}</span>
+                  <span class="badge badge-accent">${this.escapeHtml(typeLabel)}</span>
+                  ${winBadge}
+                </div>
+                <h3 style="font-size: 16px; margin-bottom: 4px;">${this.escapeHtml(q.title)}</h3>
+                <p style="font-size: 12.5px; color: var(--secondary); margin-bottom: 10px;">${this.escapeHtml(q.instructions || 'Proctored timed assessment.')}</p>
+                <div style="display:flex;gap:16px;flex-wrap:wrap;font-size:12px;color:var(--text-secondary);">
+                  <span><strong>Window:</strong> ${this.escapeHtml(q.start_time.replace('T', ' '))} &rarr; ${this.escapeHtml(q.end_time.replace('T', ' '))}</span>
+                  <span><strong>Time Limit:</strong> ${q.duration_minutes} mins</span>
+                  <span><strong>Marks:</strong> ${q.total_marks}</span>
+                  <span><strong>Max Strikes:</strong> ${q.max_violations || 3}</span>
+                </div>
+              </div>
+              <div style="display:flex;flex-direction:column;align-items:flex-end;gap:8px;">
+                ${actionHtml}
+              </div>
+            </div>
+          </div>
+        `;
+      }).join('');
+      if (window.lucide) lucide.createIcons();
+    } catch (err) {
+      container.innerHTML = `<div class="card" style="padding: 24px; color: var(--danger);">Failed to load quizzes.</div>`;
+    }
+  },
+
+  async showCreateQuizModal() {
+    if (!this.courses || !this.courses.length) {
+      const cRes = await fetch('/api/courses');
+      if (cRes.ok) this.courses = await cRes.json();
+    }
+    const sel = document.getElementById('quiz-course-id');
+    sel.innerHTML = (this.courses || []).map(c => `<option value="${c.id}">${this.escapeHtml(c.code)} — ${this.escapeHtml(c.title)}</option>`).join('');
+
+    const now = new Date();
+    const pad = n => String(n).padStart(2, '0');
+    const fmt = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    const end = new Date(now.getTime() + 2 * 60 * 60 * 1000);
+    document.getElementById('quiz-start-time').value = fmt(now);
+    document.getElementById('quiz-end-time').value = fmt(end);
+
+    document.getElementById('quiz-questions-builder-list').innerHTML = '';
+    this.addQuizQuestionRow('mcq');
+    this.onQuizTypeChange();
+    document.getElementById('modal-create-quiz').style.display = 'flex';
+  },
+
+  onQuizTypeChange() {
+    const t = document.getElementById('quiz-type').value;
+    const wrap = document.getElementById('quiz-questions-builder-wrap');
+    if (wrap) wrap.style.display = t === 'file' ? 'none' : 'block';
+  },
+
+  addQuizQuestionRow(qType = 'mcq') {
+    const list = document.getElementById('quiz-questions-builder-list');
+    const idx = list.children.length + 1;
+    const div = document.createElement('div');
+    div.className = 'quiz-builder-q';
+    div.dataset.qtype = qType;
+    div.style.cssText = 'background:#fff;border:1px solid var(--border-color);border-radius:8px;padding:12px;';
+    div.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+        <strong style="font-size:12.5px;">Q${idx} (${qType === 'mcq' ? 'MCQ' : 'Short Answer'})</strong>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <label style="font-size:11.5px;">Points: <input type="number" class="qb-points" value="2" min="0.5" step="0.5" style="width:56px;padding:3px 6px;border:1px solid var(--border-color);border-radius:4px;"></label>
+          <button type="button" class="btn btn-danger" style="padding:3px 8px;font-size:11px;" onclick="this.closest('.quiz-builder-q').remove()">Remove</button>
+        </div>
+      </div>
+      <input type="text" class="form-input qb-prompt" placeholder="Enter question prompt..." required style="margin-bottom:8px;">
+      ${qType === 'mcq' ? `
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+          <input type="text" class="form-input qb-opt" placeholder="Option A" required>
+          <input type="text" class="form-input qb-opt" placeholder="Option B" required>
+          <input type="text" class="form-input qb-opt" placeholder="Option C" required>
+          <input type="text" class="form-input qb-opt" placeholder="Option D" required>
+        </div>
+        <div style="margin-top:8px;">
+          <label style="font-size:12px;font-weight:600;">Correct Option:
+            <select class="form-select qb-correct" style="width:auto;display:inline-block;margin-left:6px;padding:4px 8px;">
+              <option value="0">Option A</option>
+              <option value="1">Option B</option>
+              <option value="2">Option C</option>
+              <option value="3">Option D</option>
+            </select>
+          </label>
+        </div>
+      ` : '<div style="font-size:11.5px;color:var(--secondary);">Student will type a descriptive response in the locked quiz window.</div>'}
+    `;
+    list.appendChild(div);
+  },
+
+  async handleCreateQuiz(e) {
+    e.preventDefault();
+    const quizType = document.getElementById('quiz-type').value;
+    const qNodes = Array.from(document.querySelectorAll('#quiz-questions-builder-list .quiz-builder-q'));
+    const questions = qNodes.map((node, i) => {
+      const qtype = node.dataset.qtype || 'mcq';
+      const question = node.querySelector('.qb-prompt')?.value.trim() || '';
+      const points = parseFloat(node.querySelector('.qb-points')?.value || '1');
+      if (qtype === 'mcq') {
+        const options = Array.from(node.querySelectorAll('.qb-opt')).map(el => el.value.trim());
+        const correct_index = parseInt(node.querySelector('.qb-correct')?.value || '0', 10);
+        return { id: `q${i + 1}`, type: 'mcq', question, options, correct_index, points };
+      }
+      return { id: `q${i + 1}`, type: 'short_answer', question, points };
+    });
+
+    const fd = new FormData();
+    fd.append('course_id', document.getElementById('quiz-course-id').value);
+    fd.append('title', document.getElementById('quiz-title').value);
+    fd.append('instructions', document.getElementById('quiz-instructions').value);
+    fd.append('quiz_type', quizType);
+    fd.append('start_time', document.getElementById('quiz-start-time').value);
+    fd.append('end_time', document.getElementById('quiz-end-time').value);
+    fd.append('duration_minutes', document.getElementById('quiz-duration').value);
+    fd.append('total_marks', document.getElementById('quiz-total-marks').value);
+    fd.append('max_violations', document.getElementById('quiz-max-violations').value);
+    fd.append('questions_json', JSON.stringify(quizType === 'file' ? [] : questions));
+    const fileInput = document.getElementById('quiz-attachment-file');
+    if (fileInput && fileInput.files && fileInput.files[0]) {
+      fd.append('file', fileInput.files[0]);
+    }
+
+    try {
+      const res = await fetch('/api/quizzes', { method: 'POST', body: fd });
+      const data = await res.json();
+      if (res.ok) {
+        this.showToast(data.message, 'success');
+        this.closeModal('modal-create-quiz');
+        await this.loadQuizzes();
+      } else {
+        this.showToast(data.detail || 'Failed to schedule quiz.', 'error');
+      }
+    } catch (err) {
+      this.showToast('Failed to schedule quiz.', 'error');
+    }
+  },
+
+  async openQuizSubmissions(quizId) {
+    const quiz = (this.quizzesCache || []).find(q => q.id === quizId);
+    document.getElementById('quiz-subs-title').textContent = `${quiz ? quiz.title : 'Quiz'} — Attempts & Proctoring`;
+    document.getElementById('quiz-subs-subtitle').textContent = quiz ? `${quiz.course_code} • Total Marks: ${quiz.total_marks} • Max Strikes: ${quiz.max_violations}` : '';
+    const body = document.getElementById('quiz-subs-body');
+    body.innerHTML = `<p class="text-secondary">Loading student attempts...</p>`;
+    document.getElementById('modal-quiz-submissions').style.display = 'flex';
+
+    try {
+      const res = await fetch(`/api/quizzes/${quizId}/submissions`);
+      const rows = res.ok ? await res.json() : [];
+      if (!rows.length) {
+        body.innerHTML = `<p class="text-secondary" style="padding:20px;text-align:center;">No students have attempted this quiz yet.</p>`;
+        return;
+      }
+      const token = localStorage.getItem('slate_token') || '';
+      const tokenQ = token ? `?token=${encodeURIComponent(token)}` : '';
+      body.innerHTML = `
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Student</th>
+              <th>Sec</th>
+              <th>Status</th>
+              <th>Violations</th>
+              <th>Answers / File</th>
+              <th>Score &amp; Grade</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rows.map(r => {
+              let ansPreview = '';
+              try {
+                const parsed = JSON.parse(r.answers_json || '{}');
+                ansPreview = Object.entries(parsed).map(([k, v]) => `<div><strong>${this.escapeHtml(k)}:</strong> ${this.escapeHtml(String(v))}</div>`).join('');
+              } catch {}
+              return `
+                <tr>
+                  <td><strong>${this.escapeHtml(r.student_name)}</strong><div style="font-size:11px;color:var(--secondary);">${this.escapeHtml(r.roll_no)}</div></td>
+                  <td>Sem ${r.semester} &bull; ${this.escapeHtml(r.section)}</td>
+                  <td><span class="badge ${r.status === 'auto_submitted' ? 'badge-danger' : (r.status === 'graded' ? 'badge-success' : 'badge-primary')}">${this.escapeHtml(r.status)}</span></td>
+                  <td><span class="badge ${r.violation_count > 0 ? 'badge-danger' : 'badge-success'}">${r.violation_count || 0}</span></td>
+                  <td style="font-size:11.5px;max-width:240px;">
+                    ${ansPreview || '<span class="text-secondary">—</span>'}
+                    ${r.file_name ? `<div style="margin-top:4px;"><a href="/api/quizzes/attempts/${r.id}/file${tokenQ}" target="_blank" class="btn btn-secondary" style="padding:3px 8px;font-size:11px;">Download ${this.escapeHtml(r.file_name)}</a></div>` : ''}
+                  </td>
+                  <td>
+                    <div style="display:flex;gap:6px;align-items:center;">
+                      <input type="number" step="0.5" id="qgrade-score-${r.id}" class="form-input" style="width:74px;padding:4px 6px;" value="${r.score ?? ''}" placeholder="Marks">
+                      <button class="btn btn-accent" style="padding:4px 10px;font-size:11.5px;" onclick="app.gradeQuizAttempt(${r.id}, ${quizId})">Save</button>
+                    </div>
+                  </td>
+                </tr>
+              `;
+            }).join('')}
+          </tbody>
+        </table>
+      `;
+    } catch {
+      body.innerHTML = `<p style="color:var(--danger);">Failed to load quiz attempts.</p>`;
+    }
+  },
+
+  async gradeQuizAttempt(attemptId, quizId) {
+    const score = document.getElementById(`qgrade-score-${attemptId}`)?.value;
+    if (score === '' || score === undefined) {
+      this.showToast('Enter marks before saving.', 'warning');
+      return;
+    }
+    const fd = new FormData();
+    fd.append('score', score);
+    fd.append('feedback', 'Graded by instructor');
+    const res = await fetch(`/api/quizzes/attempts/${attemptId}/grade`, { method: 'POST', body: fd });
+    if (res.ok) {
+      this.showToast('Quiz grade saved.', 'success');
+      await this.openQuizSubmissions(quizId);
+    } else {
+      this.showToast('Failed to save grade.', 'error');
+    }
+  },
+
+  async launchProctoredQuiz(quizId) {
+    try {
+      const res = await fetch(`/api/quizzes/${quizId}/start`, { method: 'POST' });
+      const quizData = await res.json();
+      if (!res.ok) {
+        this.showToast(quizData.detail || 'Cannot start quiz right now.', 'error');
+        return;
+      }
+
+      const token = localStorage.getItem('slate_token') || '';
+      const w = window.screen.availWidth || 1920;
+      const h = window.screen.availHeight || 1080;
+      const win = window.open('', `slate_quiz_${quizId}`, `popup=yes,width=${w},height=${h},left=0,top=0,menubar=no,toolbar=no,location=no,status=no,scrollbars=yes`);
+
+      if (win && !win.closed) {
+        this._renderProctoredQuizDocument(win, win.document, quizData, token, true);
+      } else {
+        this.showToast('Popup blocked — launching locked fullscreen quiz overlay.', 'warning');
+        const overlay = document.getElementById('proctored-quiz-overlay');
+        overlay.style.display = 'block';
+        if (overlay.requestFullscreen) overlay.requestFullscreen().catch(() => {});
+        this._mountProctoredOverlay(overlay, quizData, token);
+      }
+    } catch (err) {
+      this.showToast('Failed to start proctored quiz.', 'error');
+    }
+  },
+
+  _buildProctoredQuizInnerHtml(quizData, token) {
+    const tokenQ = token ? `?token=${encodeURIComponent(token)}` : '';
+    const watermark = `${this.escapeHtml(quizData.student_name)} (${this.escapeHtml(quizData.student_identifier)}) • PROCTORED`;
+    const qHtml = (quizData.questions || []).map((q, i) => `
+      <div class="pq-card" style="background:#1E293B;border:1px solid #334155;border-radius:10px;padding:18px;margin-bottom:14px;">
+        <div style="display:flex;justify-content:space-between;margin-bottom:10px;">
+          <strong style="font-size:15px;color:#F8FAFC;">Question ${i + 1}</strong>
+          <span style="font-size:12px;background:#1D4ED8;color:#fff;padding:2px 8px;border-radius:999px;">${q.points} Marks</span>
+        </div>
+        <div style="font-size:14.5px;line-height:1.55;margin-bottom:12px;color:#E2E8F0;">${this.escapeHtml(q.question)}</div>
+        ${q.type === 'mcq' ? `
+          <div style="display:flex;flex-direction:column;gap:8px;">
+            ${(q.options || []).map((opt, oi) => `
+              <label style="display:flex;align-items:center;gap:10px;padding:10px 12px;background:#0F172A;border:1px solid #334155;border-radius:8px;cursor:pointer;color:#E2E8F0;">
+                <input type="radio" name="pq_ans_${this.escapeHtml(String(q.id))}" value="${oi}">
+                <span>${this.escapeHtml(opt)}</span>
+              </label>
+            `).join('')}
+          </div>
+        ` : `
+          <textarea data-qid="${this.escapeHtml(String(q.id))}" class="pq-short-answer" rows="4" placeholder="Type your answer here..." style="width:100%;padding:10px;border-radius:8px;border:1px solid #475569;background:#0F172A;color:#F8FAFC;font-size:13.5px;user-select:text;"></textarea>
+        `}
+      </div>
+    `).join('');
+
+    const fileUploadHtml = (quizData.quiz_type === 'file' || quizData.quiz_type === 'mixed') ? `
+      <div style="background:#1E293B;border:1px solid #334155;border-radius:10px;padding:18px;margin-bottom:14px;">
+        <strong style="display:block;margin-bottom:6px;">Upload Quiz Solution File</strong>
+        <p style="font-size:12.5px;color:#94A3B8;margin-bottom:10px;">Accepted formats: PDF, DOCX, TXT, IPYNB, PY, ZIP</p>
+        <input type="file" id="pq-file-upload" accept=".pdf,.doc,.docx,.txt,.ipynb,.py,.zip" style="color:#E2E8F0;">
+      </div>
+    ` : '';
+
+    return `
+      <div id="pq-watermark" style="pointer-events:none;position:fixed;inset:0;z-index:2;opacity:0.06;display:flex;flex-wrap:wrap;gap:80px;align-items:center;justify-content:center;transform:rotate(-24deg);font-size:18px;font-weight:700;color:#fff;overflow:hidden;">
+        ${Array(16).fill(`<span>${watermark}</span>`).join('')}
+      </div>
+      <div style="position:relative;z-index:3;max-width:920px;margin:0 auto;padding:20px 24px 60px;">
+        <div style="position:sticky;top:0;z-index:10;background:#0F172A;border-bottom:1px solid #334155;padding:14px 0;margin-bottom:20px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+          <div>
+            <div style="font-size:12px;color:#93C5FD;font-weight:600;">${this.escapeHtml(quizData.course_code)} &bull; PROCTORED FULLSCREEN QUIZ</div>
+            <h2 style="margin:2px 0 0;font-size:18px;color:#fff;">${this.escapeHtml(quizData.title)}</h2>
+          </div>
+          <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+            <span id="pq-strikes-badge" style="background:#7F1D1D;color:#FECACA;padding:6px 12px;border-radius:8px;font-size:12.5px;font-weight:600;">Strikes: ${quizData.violation_count || 0} / ${quizData.max_violations}</span>
+            <span id="pq-timer-badge" style="background:#1E3A8A;color:#DBEAFE;padding:6px 14px;border-radius:8px;font-size:14px;font-weight:700;font-variant-numeric:tabular-nums;">--:--</span>
+            <button type="button" id="pq-fullscreen-btn" style="background:#334155;color:#fff;border:none;padding:7px 12px;border-radius:8px;cursor:pointer;font-size:12px;">Enter Fullscreen</button>
+          </div>
+        </div>
+        <div id="pq-warning-banner" style="display:none;background:#991B1B;color:#FEE2E2;padding:12px 16px;border-radius:8px;margin-bottom:16px;font-size:13px;font-weight:600;"></div>
+        ${quizData.instructions ? `<div style="background:#1E293B;border-left:4px solid #3B82F6;padding:12px 16px;border-radius:6px;margin-bottom:16px;font-size:13px;color:#CBD5E1;">${this.escapeHtml(quizData.instructions)}</div>` : ''}
+        ${quizData.has_attachment ? `<div style="background:#1E293B;border:1px solid #334155;padding:12px 16px;border-radius:8px;margin-bottom:16px;display:flex;justify-content:space-between;align-items:center;"><span>Question Paper: <strong>${this.escapeHtml(quizData.attachment_filename)}</strong></span><a href="/api/quizzes/${quizData.quiz_id}/attachment${tokenQ}" target="_blank" style="background:#2563EB;color:#fff;padding:6px 12px;border-radius:6px;text-decoration:none;font-size:12.5px;">Open Question Paper</a></div>` : ''}
+        <form id="pq-form">
+          ${qHtml}
+          ${fileUploadHtml}
+          <div style="display:flex;justify-content:flex-end;margin-top:18px;">
+            <button type="submit" id="pq-submit-btn" style="background:#16A34A;color:#fff;border:none;padding:12px 26px;border-radius:8px;font-size:14px;font-weight:700;cursor:pointer;">Submit Quiz &amp; Exit</button>
+          </div>
+        </form>
+      </div>
+    `;
+  },
+
+  _renderProctoredQuizDocument(win, doc, quizData, token) {
+    const inner = this._buildProctoredQuizInnerHtml(quizData, token);
+    const cfg = JSON.stringify({
+      quizId: quizData.quiz_id,
+      remainingSeconds: quizData.remaining_seconds,
+      maxViolations: quizData.max_violations,
+      token
+    });
+    doc.open();
+    doc.write(`<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Proctored Quiz — ${this.escapeHtml(quizData.title)}</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #0F172A; color: #F8FAFC; font-family: system-ui, -apple-system, sans-serif; user-select: none; -webkit-user-select: none; }
+    @media print { body { display: none !important; } }
+  </style>
+</head>
+<body>
+${inner}
+<script>
+(function(){
+  const CFG = ${cfg};
+  let remaining = CFG.remainingSeconds;
+  let submitted = false;
+  let lastStrikeAt = 0;
+
+  function reqFs() {
+    const el = document.documentElement;
+    if (!document.fullscreenElement && el.requestFullscreen) el.requestFullscreen().catch(()=>{});
+  }
+  document.getElementById('pq-fullscreen-btn').addEventListener('click', reqFs);
+  reqFs();
+
+  function collectAnswers() {
+    const ans = {};
+    document.querySelectorAll('input[type="radio"]:checked').forEach(r => {
+      ans[r.name.replace('pq_ans_', '')] = r.value;
+    });
+    document.querySelectorAll('.pq-short-answer').forEach(t => {
+      ans[t.dataset.qid] = t.value;
+    });
+    return ans;
+  }
+
+  async function submitQuiz(isAuto) {
+    if (submitted) return;
+    submitted = true;
+    const fd = new FormData();
+    fd.append('answers_json', JSON.stringify(collectAnswers()));
+    fd.append('auto_submitted', isAuto ? 'true' : 'false');
+    const fi = document.getElementById('pq-file-upload');
+    if (fi && fi.files && fi.files[0]) fd.append('file', fi.files[0]);
+    const res = await fetch('/api/quizzes/' + CFG.quizId + '/submit', {
+      method: 'POST',
+      headers: CFG.token ? { 'Authorization': 'Bearer ' + CFG.token } : {},
+      body: fd
+    });
+    const data = await res.json().catch(() => ({}));
+    if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(()=>{});
+    if (window.opener && window.opener.app) {
+      window.opener.app.showToast(data.message || 'Quiz submitted!', 'success');
+      window.opener.app.loadQuizzes();
+    }
+    document.body.innerHTML = '<div style="display:flex;flex-direction:column;align-items:center;justify-content:center;height:100vh;text-align:center;padding:24px;"><h2>' + (isAuto ? 'Quiz Auto-Submitted' : 'Quiz Submitted Successfully') + '</h2><p style="color:#94A3B8;margin:10px 0 20px;">' + (data.message || '') + '</p><button onclick="window.close()" style="background:#2563EB;color:#fff;border:none;padding:10px 22px;border-radius:8px;cursor:pointer;">Close Window</button></div>';
+  }
+
+  async function recordStrike(reason) {
+    if (submitted) return;
+    const now = Date.now();
+    if (now - lastStrikeAt < 1200) return;
+    lastStrikeAt = now;
+    const banner = document.getElementById('pq-warning-banner');
+    banner.style.display = 'block';
+    banner.textContent = 'ANTI-CHEAT WARNING (' + reason + '): Copying, screenshots, tab switching, or leaving fullscreen is prohibited!';
+    const fd = new FormData();
+    fd.append('reason', reason);
+    fd.append('answers_json', JSON.stringify(collectAnswers()));
+    const res = await fetch('/api/quizzes/' + CFG.quizId + '/violation', {
+      method: 'POST',
+      headers: CFG.token ? { 'Authorization': 'Bearer ' + CFG.token } : {},
+      body: fd
+    });
+    const data = await res.json().catch(() => ({}));
+    document.getElementById('pq-strikes-badge').textContent = 'Strikes: ' + (data.violation_count || 0) + ' / ' + CFG.maxViolations;
+    if (data.auto_submitted) await submitQuiz(true);
+  }
+
+  ['copy', 'cut', 'paste', 'contextmenu', 'dragstart', 'selectstart'].forEach(ev => {
+    document.addEventListener(ev, e => {
+      if (e.target && e.target.tagName === 'TEXTAREA' && ev === 'selectstart') return;
+      e.preventDefault();
+      if (ev === 'copy' || ev === 'paste' || ev === 'cut') recordStrike(ev + '_blocked');
+    });
+  });
+
+  document.addEventListener('keydown', e => {
+    const k = (e.key || '').toLowerCase();
+    const ctrl = e.ctrlKey || e.metaKey;
+    if (k === 'printscreen' || k === 'f12' || (ctrl && ['c','v','x','a','s','p','u','w','r'].includes(k)) || (ctrl && e.shiftKey && ['i','j','c','s'].includes(k))) {
+      e.preventDefault();
+      recordStrike('restricted_shortcut_' + k);
+    }
+  }, true);
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) recordStrike('tab_switch');
+  });
+  window.addEventListener('blur', () => recordStrike('window_blur'));
+  document.addEventListener('fullscreenchange', () => {
+    if (!document.fullscreenElement && !submitted) recordStrike('fullscreen_exit');
+  });
+  window.addEventListener('beforeunload', e => {
+    if (!submitted) {
+      e.preventDefault();
+      e.returnValue = '';
+    }
+  });
+
+  document.getElementById('pq-form').addEventListener('submit', e => {
+    e.preventDefault();
+    submitQuiz(false);
+  });
+
+  const timerEl = document.getElementById('pq-timer-badge');
+  const iv = setInterval(() => {
+    if (submitted) { clearInterval(iv); return; }
+    const m = String(Math.floor(remaining / 60)).padStart(2, '0');
+    const s = String(remaining % 60).padStart(2, '0');
+    timerEl.textContent = m + ':' + s;
+    if (remaining <= 0) {
+      clearInterval(iv);
+      submitQuiz(true);
+    }
+    remaining -= 1;
+  }, 1000);
+})();
+<\/script>
+</body>
+</html>`);
+    doc.close();
+  },
+
+  _mountProctoredOverlay(overlay, quizData, token) {
+    overlay.innerHTML = this._buildProctoredQuizInnerHtml(quizData, token);
+    let remaining = quizData.remaining_seconds;
+    let submitted = false;
+    let lastStrikeAt = 0;
+
+    const collectAnswers = () => {
+      const ans = {};
+      overlay.querySelectorAll('input[type="radio"]:checked').forEach(r => {
+        ans[r.name.replace('pq_ans_', '')] = r.value;
+      });
+      overlay.querySelectorAll('.pq-short-answer').forEach(t => {
+        ans[t.dataset.qid] = t.value;
+      });
+      return ans;
+    };
+
+    const cleanupListeners = [];
+    const addListener = (target, ev, fn, cap = false) => {
+      target.addEventListener(ev, fn, cap);
+      cleanupListeners.push(() => target.removeEventListener(ev, fn, cap));
+    };
+
+    const submitQuiz = async (isAuto) => {
+      if (submitted) return;
+      submitted = true;
+      cleanupListeners.forEach(fn => fn());
+      const fd = new FormData();
+      fd.append('answers_json', JSON.stringify(collectAnswers()));
+      fd.append('auto_submitted', isAuto ? 'true' : 'false');
+      const fi = overlay.querySelector('#pq-file-upload');
+      if (fi && fi.files && fi.files[0]) fd.append('file', fi.files[0]);
+      const res = await fetch(`/api/quizzes/${quizData.quiz_id}/submit`, { method: 'POST', body: fd });
+      const data = await res.json().catch(() => ({}));
+      if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {});
+      overlay.style.display = 'none';
+      overlay.innerHTML = '';
+      this.showToast(data.message || 'Quiz submitted!', 'success');
+      await this.loadQuizzes();
+    };
+
+    const recordStrike = async (reason) => {
+      if (submitted) return;
+      const now = Date.now();
+      if (now - lastStrikeAt < 1200) return;
+      lastStrikeAt = now;
+      const banner = overlay.querySelector('#pq-warning-banner');
+      if (banner) {
+        banner.style.display = 'block';
+        banner.textContent = `ANTI-CHEAT WARNING (${reason}): Copying, screenshots, tab switching, or leaving fullscreen is prohibited!`;
+      }
+      const fd = new FormData();
+      fd.append('reason', reason);
+      fd.append('answers_json', JSON.stringify(collectAnswers()));
+      const res = await fetch(`/api/quizzes/${quizData.quiz_id}/violation`, { method: 'POST', body: fd });
+      const data = await res.json().catch(() => ({}));
+      const sb = overlay.querySelector('#pq-strikes-badge');
+      if (sb) sb.textContent = `Strikes: ${data.violation_count || 0} / ${quizData.max_violations}`;
+      if (data.auto_submitted) await submitQuiz(true);
+    };
+
+    overlay.querySelector('#pq-fullscreen-btn')?.addEventListener('click', () => {
+      if (overlay.requestFullscreen) overlay.requestFullscreen().catch(() => {});
+    });
+    ['copy', 'cut', 'paste', 'contextmenu', 'dragstart'].forEach(ev => {
+      addListener(overlay, ev, e => {
+        e.preventDefault();
+        if (['copy', 'paste', 'cut'].includes(ev)) recordStrike(`${ev}_blocked`);
+      });
+    });
+    addListener(document, 'keydown', e => {
+      const k = (e.key || '').toLowerCase();
+      const ctrl = e.ctrlKey || e.metaKey;
+      if (k === 'printscreen' || k === 'f12' || (ctrl && ['c', 'v', 'x', 'a', 's', 'p', 'u', 'w', 'r'].includes(k)) || (ctrl && e.shiftKey && ['i', 'j', 'c', 's'].includes(k))) {
+        e.preventDefault();
+        recordStrike(`restricted_shortcut_${k}`);
+      }
+    }, true);
+    addListener(document, 'visibilitychange', () => { if (document.hidden) recordStrike('tab_switch'); });
+    addListener(window, 'blur', () => recordStrike('window_blur'));
+    addListener(document, 'fullscreenchange', () => { if (!document.fullscreenElement && !submitted) recordStrike('fullscreen_exit'); });
+
+    overlay.querySelector('#pq-form')?.addEventListener('submit', e => {
+      e.preventDefault();
+      submitQuiz(false);
+    });
+
+    const timerEl = overlay.querySelector('#pq-timer-badge');
+    const iv = setInterval(() => {
+      if (submitted) { clearInterval(iv); return; }
+      if (timerEl) timerEl.textContent = `${String(Math.floor(remaining / 60)).padStart(2, '0')}:${String(remaining % 60).padStart(2, '0')}`;
+      if (remaining <= 0) { clearInterval(iv); submitQuiz(true); }
+      remaining -= 1;
+    }, 1000);
   }
 };
 
