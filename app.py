@@ -13,7 +13,7 @@ import io
 import json
 import uuid
 from typing import Optional, Dict, Any, List
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from fastapi import FastAPI, HTTPException, Depends, Query, Request, status, UploadFile, File, Form, Header
 from fastapi.responses import HTMLResponse, JSONResponse, FileResponse, Response, RedirectResponse
@@ -3654,6 +3654,14 @@ def download_timetable_pdf(user: dict = Depends(get_current_user)):
 # -------------------------------------------------------------
 # 15. SCHEDULED ONLINE QUIZZES & ANTI-CHEAT PROCTORING
 # -------------------------------------------------------------
+PKT_TZ = timezone(timedelta(hours=5))
+
+
+def _quiz_now() -> datetime:
+    """Current Pakistan Standard Time (UTC+5) as naive datetime so UTC hosts (e.g. Vercel) match local wall-clock quiz windows."""
+    return datetime.now(PKT_TZ).replace(tzinfo=None)
+
+
 def _parse_quiz_dt(dt_str: str) -> datetime:
     s = (dt_str or "").strip().replace("T", " ")
     if len(s) == 16:
@@ -3686,7 +3694,7 @@ def list_quizzes(user: dict = Depends(get_current_user)):
     conn = database.get_db()
     cursor = conn.cursor()
     role = user.get("role", "student")
-    now = datetime.now()
+    now = _quiz_now()
 
     if role in ("student", "cr"):
         cursor.execute("""
@@ -3881,7 +3889,7 @@ def download_quiz_attachment(quiz_id: int, user: dict = Depends(get_current_user
         if not cursor.fetchone():
             conn.close()
             raise HTTPException(status_code=403, detail="You are not enrolled in this course.")
-        if datetime.now() < _parse_quiz_dt(str(q["start_time"])):
+        if _quiz_now() < _parse_quiz_dt(str(q["start_time"])):
             conn.close()
             raise HTTPException(status_code=403, detail="Quiz question paper is locked until the scheduled start time.")
     elif user["role"] == "teacher" and q["teacher_id"] != user["id"] and q["course_teacher_id"] != user["id"]:
@@ -3918,7 +3926,7 @@ def start_quiz_attempt(quiz_id: int, user: dict = Depends(require_role(["student
         conn.close()
         raise HTTPException(status_code=403, detail="You are not enrolled in this course.")
 
-    now = datetime.now()
+    now = _quiz_now()
     st_dt = _parse_quiz_dt(str(quiz["start_time"]))
     en_dt = _parse_quiz_dt(str(quiz["end_time"]))
 
@@ -4029,7 +4037,8 @@ def log_quiz_violation(
         logs = json.loads(attempt["violation_log_json"] or "[]")
     except Exception:
         logs = []
-    logs.append({"reason": reason[:60], "at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")})
+    now_str = _quiz_now().strftime("%Y-%m-%d %H:%M:%S")
+    logs.append({"reason": reason[:60], "at": now_str})
     new_count = (attempt["violation_count"] or 0) + 1
     max_v = quiz["max_violations"] or 3
     auto_submit = new_count >= max_v
@@ -4046,7 +4055,7 @@ def log_quiz_violation(
             SET violation_count = ?, violation_log_json = ?, answers_json = ?,
                 score = COALESCE(?, score), status = 'auto_submitted', submitted_at = ?
             WHERE id = ?
-        """, (new_count, json.dumps(logs), answers_json, auto_score, datetime.now().strftime("%Y-%m-%d %H:%M:%S"), attempt["id"]))
+        """, (new_count, json.dumps(logs), answers_json, auto_score, now_str, attempt["id"]))
     else:
         cursor.execute("""
             UPDATE quiz_attempts SET violation_count = ?, violation_log_json = ? WHERE id = ?
@@ -4079,7 +4088,7 @@ async def submit_quiz_attempt(
         conn.close()
         return {"success": True, "already_submitted": True, "score": attempt["score"], "status": attempt["status"], "message": "Quiz already submitted."}
 
-    now = datetime.now()
+    now = _quiz_now()
     exp_dt = _parse_quiz_dt(str(attempt["expires_at"]))
     is_late = now > (exp_dt + timedelta(seconds=20))
 

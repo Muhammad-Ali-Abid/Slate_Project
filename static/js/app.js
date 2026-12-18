@@ -5790,7 +5790,7 @@ const app = {
     container.innerHTML = `<div class="card" style="padding: 24px; text-align: center; color: var(--secondary);">Loading scheduled quizzes...</div>`;
 
     try {
-      const res = await fetch('/api/quizzes');
+      const res = await fetch('/api/quizzes', { cache: 'no-store' });
       const quizzes = res.ok ? await res.json() : [];
       this.quizzesCache = quizzes;
 
