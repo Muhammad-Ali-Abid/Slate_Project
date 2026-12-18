@@ -42,14 +42,17 @@ Slate enforces strict token-based authentication (`Bearer` / `slate_token`) acro
 
 ## Architecture & Project Structure
 
-A compilable LaTeX/TikZ system architecture diagram is included at [`docs/slate_architecture.tex`](docs/slate_architecture.tex).
+![Slate System Architecture](docs/slate_architecture.png)
+
+The compilable LaTeX/TikZ source for the diagram above is included at [`docs/slate_architecture.tex`](docs/slate_architecture.tex).
 
 ```text
 Project/
 ├── api/
 │   └── index.py            # Vercel serverless FastAPI entrypoint
 ├── docs/
-│   └── slate_architecture.tex # TikZ system architecture diagram
+│   ├── slate_architecture.png # Rendered TikZ system architecture diagram
+│   └── slate_architecture.tex # LaTeX/TikZ source for architecture diagram
 ├── static/
 │   ├── css/
 │   │   └── styles.css      # Dual-tier sidebar, modals, tables, and responsive UI styles

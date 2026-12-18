@@ -38,7 +38,7 @@
 \end{pgfonlayer}
 
 % ---------------- SECURITY & API LAYER ----------------
-\node[box=secamber, below=22mm of webrtc] (rbac) {\textbf{Auth \& RBAC Middleware}\\Bearer Token Validation\\5 Roles + Security Headers};
+\node[box=secamber, below=36mm of webrtc] (rbac) {\textbf{Auth \& RBAC Middleware}\\Bearer Token Validation\\5 Roles + Security Headers};
 \node[box=apiteal, below=12mm of rbac] (fastapi) {\textbf{FastAPI Core (\texttt{app.py})}\\Courses, Timetable, Results,\\Quizzes, Attendance, HOD Desk};
 \node[box=apiteal, left=of fastapi] (aiengine) {\textbf{AI Integrity Engine}\\(\texttt{ai\_engine.py})\\PDF/DOCX/TXT Detection};
 \node[box=apiteal, right=of fastapi] (pdfgen) {\textbf{ReportLab PDF Engine}\\Admit Cards, Transcripts,\\Paper Review Letters};
@@ -69,8 +69,8 @@
 \draw[biarrow] (fastapi) -- (pdfgen);
 
 \draw[biarrow] (fastapi) -- (neon);
-\draw[biarrow] (fastapi.south) -| (redis.north);
-\draw[biarrow] (fastapi.south) -| (blob.north);
+\draw[biarrow] ([xshift=-8mm]fastapi.south) -- ++(0,-10mm) -| (redis.north);
+\draw[biarrow] ([xshift=8mm]fastapi.south) -- ++(0,-10mm) -| (blob.north);
 
 \end{tikzpicture}
 \end{document}
