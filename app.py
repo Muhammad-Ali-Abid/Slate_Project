@@ -3654,24 +3654,56 @@ def download_timetable_pdf(user: dict = Depends(get_current_user)):
 # -------------------------------------------------------------
 # 15. SCHEDULED ONLINE QUIZZES & ANTI-CHEAT PROCTORING
 # -------------------------------------------------------------
-PKT_TZ = timezone(timedelta(hours=5))
+APP_DEFAULT_TZ = timezone(timedelta(hours=5))  # Pakistan Standard Time (UTC+5)
 
 
-def _quiz_now() -> datetime:
-    """Current Pakistan Standard Time (UTC+5) as naive datetime so UTC hosts (e.g. Vercel) match local wall-clock quiz windows."""
-    return datetime.now(PKT_TZ).replace(tzinfo=None)
+def _quiz_utc_now() -> datetime:
+    return datetime.now(timezone.utc)
 
 
-def _parse_quiz_dt(dt_str: str) -> datetime:
-    s = (dt_str or "").strip().replace("T", " ")
+def _parse_quiz_dt(dt_str: str, default_tz: timezone = APP_DEFAULT_TZ) -> datetime:
+    """Parse a quiz timestamp and return a timezone-aware UTC datetime."""
+    s = (dt_str or "").strip()
+    if not s:
+        raise ValueError("Empty datetime string")
+    if s.endswith("Z"):
+        s = s[:-1] + "+00:00"
+    # Normalize space separator if present
+    if " " in s and "T" not in s:
+        s = s.replace(" ", "T", 1)
+    # Pad HH:MM to HH:MM:00 when no seconds are present (e.g. '2026-12-18T20:27')
     if len(s) == 16:
         s += ":00"
-    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
-        try:
-            return datetime.strptime(s[:19], fmt)
-        except ValueError:
-            pass
-    return datetime.fromisoformat(s[:19])
+    dt = datetime.fromisoformat(s)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=default_tz)
+    return dt.astimezone(timezone.utc)
+
+
+def _parse_quiz_dt_preserve_tz(dt_str: str, default_tz: timezone = APP_DEFAULT_TZ) -> datetime:
+    """Parse a quiz timestamp preserving its explicit or default timezone."""
+    s = (dt_str or "").strip()
+    if not s:
+        raise ValueError("Empty datetime string")
+    if s.endswith("Z"):
+        s = s[:-1] + "+00:00"
+    if " " in s and "T" not in s:
+        s = s.replace(" ", "T", 1)
+    if len(s) == 16:
+        s += ":00"
+    dt = datetime.fromisoformat(s)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=default_tz)
+    return dt
+
+
+def _format_quiz_dt_for_api(dt_str: str) -> str:
+    """Return an ISO-8601 string with timezone offset so clients render in local time."""
+    try:
+        dt = _parse_quiz_dt_preserve_tz(str(dt_str))
+        return dt.isoformat()
+    except Exception:
+        return str(dt_str).replace(" ", "T")[:16]
 
 
 def _auto_score_mcqs(questions: List[Dict[str, Any]], answers: Dict[str, Any]) -> Optional[float]:
@@ -3694,7 +3726,7 @@ def list_quizzes(user: dict = Depends(get_current_user)):
     conn = database.get_db()
     cursor = conn.cursor()
     role = user.get("role", "student")
-    now = _quiz_now()
+    now = _quiz_utc_now()
 
     if role in ("student", "cr"):
         cursor.execute("""
@@ -3751,8 +3783,8 @@ def list_quizzes(user: dict = Depends(get_current_user)):
                 r["window_status"] = "closed"
         except Exception:
             r["window_status"] = "active"
-        r["start_time"] = str(r["start_time"]).replace(" ", "T")[:16]
-        r["end_time"] = str(r["end_time"]).replace(" ", "T")[:16]
+        r["start_time"] = _format_quiz_dt_for_api(str(r["start_time"]))
+        r["end_time"] = _format_quiz_dt_for_api(str(r["end_time"]))
     return rows
 
 
@@ -3787,6 +3819,7 @@ async def create_quiz(
     quiz_type: str = Form("mcq"),
     start_time: str = Form(...),
     end_time: str = Form(...),
+    tz_offset_minutes: Optional[int] = Form(None),
     duration_minutes: int = Form(20),
     total_marks: float = Form(10.0),
     max_violations: int = Form(3),
@@ -3795,9 +3828,10 @@ async def create_quiz(
     file: Optional[UploadFile] = File(None),
     user: dict = Depends(require_role(["teacher", "hod", "admin"]))
 ):
+    client_tz = timezone(timedelta(minutes=int(tz_offset_minutes))) if tz_offset_minutes is not None else APP_DEFAULT_TZ
     try:
-        st_dt = _parse_quiz_dt(start_time)
-        en_dt = _parse_quiz_dt(end_time)
+        st_dt = _parse_quiz_dt_preserve_tz(start_time, default_tz=client_tz)
+        en_dt = _parse_quiz_dt_preserve_tz(end_time, default_tz=client_tz)
     except Exception:
         raise HTTPException(status_code=400, detail="Invalid start or end date/time format.")
     if en_dt <= st_dt:
@@ -3860,7 +3894,7 @@ async def create_quiz(
     """, (
         course_id, user["id"], title.strip(), instructions.strip(), quiz_type,
         json.dumps(parsed_qs), attachment_file, attachment_filename,
-        st_dt.strftime("%Y-%m-%d %H:%M:%S"), en_dt.strftime("%Y-%m-%d %H:%M:%S"),
+        st_dt.isoformat(), en_dt.isoformat(),
         duration_minutes, total_marks, max(1, min(10, max_violations)), json.dumps(opts)
     ))
     quiz_id = cursor.lastrowid
@@ -3889,7 +3923,7 @@ def download_quiz_attachment(quiz_id: int, user: dict = Depends(get_current_user
         if not cursor.fetchone():
             conn.close()
             raise HTTPException(status_code=403, detail="You are not enrolled in this course.")
-        if _quiz_now() < _parse_quiz_dt(str(q["start_time"])):
+        if _quiz_utc_now() < _parse_quiz_dt(str(q["start_time"])):
             conn.close()
             raise HTTPException(status_code=403, detail="Quiz question paper is locked until the scheduled start time.")
     elif user["role"] == "teacher" and q["teacher_id"] != user["id"] and q["course_teacher_id"] != user["id"]:
@@ -3926,13 +3960,14 @@ def start_quiz_attempt(quiz_id: int, user: dict = Depends(require_role(["student
         conn.close()
         raise HTTPException(status_code=403, detail="You are not enrolled in this course.")
 
-    now = _quiz_now()
+    now = _quiz_utc_now()
     st_dt = _parse_quiz_dt(str(quiz["start_time"]))
     en_dt = _parse_quiz_dt(str(quiz["end_time"]))
 
     if now < st_dt:
         conn.close()
-        raise HTTPException(status_code=403, detail=f"Quiz opens at {st_dt.strftime('%Y-%m-%d %H:%M')}. You cannot attempt it early.")
+        st_local = _parse_quiz_dt_preserve_tz(str(quiz["start_time"]))
+        raise HTTPException(status_code=403, detail=f"Quiz opens at {st_local.strftime('%Y-%m-%d %H:%M')}. You cannot attempt it early.")
     if now > en_dt:
         conn.close()
         raise HTTPException(status_code=403, detail="The scheduled quiz window has ended.")
@@ -3948,7 +3983,7 @@ def start_quiz_attempt(quiz_id: int, user: dict = Depends(require_role(["student
         if now >= exp_dt:
             cursor.execute(
                 "UPDATE quiz_attempts SET status = 'auto_submitted', submitted_at = ? WHERE id = ?",
-                (now.strftime("%Y-%m-%d %H:%M:%S"), attempt["id"])
+                (now.isoformat(), attempt["id"])
             )
             conn.commit()
             conn.close()
@@ -3961,7 +3996,7 @@ def start_quiz_attempt(quiz_id: int, user: dict = Depends(require_role(["student
         cursor.execute("""
             INSERT INTO quiz_attempts (quiz_id, student_id, started_at, expires_at, status)
             VALUES (?, ?, ?, ?, 'in_progress')
-        """, (quiz_id, user["id"], now.strftime("%Y-%m-%d %H:%M:%S"), exp_dt.strftime("%Y-%m-%d %H:%M:%S")))
+        """, (quiz_id, user["id"], now.isoformat(), exp_dt.isoformat()))
         attempt_id = cursor.lastrowid
         conn.commit()
         remaining_seconds = max(1, int((exp_dt - now).total_seconds()))
@@ -4037,8 +4072,7 @@ def log_quiz_violation(
         logs = json.loads(attempt["violation_log_json"] or "[]")
     except Exception:
         logs = []
-    now_str = _quiz_now().strftime("%Y-%m-%d %H:%M:%S")
-    logs.append({"reason": reason[:60], "at": now_str})
+    logs.append({"reason": reason[:60], "at": _quiz_utc_now().isoformat()})
     new_count = (attempt["violation_count"] or 0) + 1
     max_v = quiz["max_violations"] or 3
     auto_submit = new_count >= max_v
@@ -4055,7 +4089,7 @@ def log_quiz_violation(
             SET violation_count = ?, violation_log_json = ?, answers_json = ?,
                 score = COALESCE(?, score), status = 'auto_submitted', submitted_at = ?
             WHERE id = ?
-        """, (new_count, json.dumps(logs), answers_json, auto_score, now_str, attempt["id"]))
+        """, (new_count, json.dumps(logs), answers_json, auto_score, _quiz_utc_now().isoformat(), attempt["id"]))
     else:
         cursor.execute("""
             UPDATE quiz_attempts SET violation_count = ?, violation_log_json = ? WHERE id = ?
@@ -4088,7 +4122,7 @@ async def submit_quiz_attempt(
         conn.close()
         return {"success": True, "already_submitted": True, "score": attempt["score"], "status": attempt["status"], "message": "Quiz already submitted."}
 
-    now = _quiz_now()
+    now = _quiz_utc_now()
     exp_dt = _parse_quiz_dt(str(attempt["expires_at"]))
     is_late = now > (exp_dt + timedelta(seconds=20))
 
@@ -4125,7 +4159,7 @@ async def submit_quiz_attempt(
         SET answers_json = ?, stored_file = ?, file_name = ?,
             score = ?, status = ?, submitted_at = ?
         WHERE id = ?
-    """, (answers_json, stored_file, file_name, auto_score, final_status, now.strftime("%Y-%m-%d %H:%M:%S"), attempt["id"]))
+    """, (answers_json, stored_file, file_name, auto_score, final_status, now.isoformat(), attempt["id"]))
     conn.commit()
     conn.close()
     show_score = opts["show_instant_result"] and auto_score is not None and not has_manual

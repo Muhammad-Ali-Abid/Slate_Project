@@ -5779,6 +5779,16 @@ const app = {
   // -------------------------------------------------------------
   // 10. SCHEDULED ONLINE QUIZZES & FULLSCREEN ANTI-CHEAT PROCTORING
   // -------------------------------------------------------------
+  formatQuizWindowTime(dtStr) {
+    if (!dtStr) return '';
+    const d = new Date(dtStr);
+    if (Number.isNaN(d.getTime())) {
+      return String(dtStr).replace('T', ' ').slice(0, 16);
+    }
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  },
+
   async loadQuizzes() {
     const role = this.currentUser?.role;
     const isStaff = ['teacher', 'hod', 'admin'].includes(role);
@@ -5790,7 +5800,7 @@ const app = {
     container.innerHTML = `<div class="card" style="padding: 24px; text-align: center; color: var(--secondary);">Loading scheduled quizzes...</div>`;
 
     try {
-      const res = await fetch('/api/quizzes', { cache: 'no-store' });
+      const res = await fetch('/api/quizzes');
       const quizzes = res.ok ? await res.json() : [];
       this.quizzesCache = quizzes;
 
@@ -5839,7 +5849,7 @@ const app = {
               </button>
             `;
           } else if (q.window_status === 'upcoming') {
-            actionHtml = `<span style="font-size:12.5px;color:var(--secondary);">Opens at ${this.escapeHtml(q.start_time.replace('T', ' '))}</span>`;
+            actionHtml = `<span style="font-size:12.5px;color:var(--secondary);">Opens at ${this.escapeHtml(this.formatQuizWindowTime(q.start_time))}</span>`;
           } else {
             actionHtml = `<span class="badge badge-danger">Missed / Closed</span>`;
           }
@@ -5857,7 +5867,7 @@ const app = {
                 <h3 style="font-size: 16px; margin-bottom: 4px;">${this.escapeHtml(q.title)}</h3>
                 <p style="font-size: 12.5px; color: var(--secondary); margin-bottom: 10px;">${this.escapeHtml(q.instructions || 'Proctored timed assessment.')}</p>
                 <div style="display:flex;gap:16px;flex-wrap:wrap;font-size:12px;color:var(--text-secondary);">
-                  <span><strong>Window:</strong> ${this.escapeHtml(q.start_time.replace('T', ' '))} &rarr; ${this.escapeHtml(q.end_time.replace('T', ' '))}</span>
+                  <span><strong>Window:</strong> ${this.escapeHtml(this.formatQuizWindowTime(q.start_time))} &rarr; ${this.escapeHtml(this.formatQuizWindowTime(q.end_time))}</span>
                   <span><strong>Time Limit:</strong> ${q.duration_minutes} mins</span>
                   <span><strong>Marks:</strong> ${q.total_marks}</span>
                   <span><strong>Max Strikes:</strong> ${q.max_violations || 3}</span>
@@ -5994,6 +6004,7 @@ const app = {
     fd.append('quiz_type', quizType);
     fd.append('start_time', document.getElementById('quiz-start-time').value);
     fd.append('end_time', document.getElementById('quiz-end-time').value);
+    fd.append('tz_offset_minutes', String(-new Date().getTimezoneOffset()));
     fd.append('duration_minutes', document.getElementById('quiz-duration').value);
     fd.append('total_marks', document.getElementById('quiz-total-marks').value);
     fd.append('max_violations', document.getElementById('quiz-max-violations').value);
