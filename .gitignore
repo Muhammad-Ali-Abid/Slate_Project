@@ -15,3 +15,7 @@ uploads/submissions/*
 # Prompt/update notes
 update*.txt
 idea.md
+
+# Local promo video / Remotion workspace
+slate-video/
+*.mp4
