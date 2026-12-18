@@ -51,6 +51,8 @@ async def add_security_headers(request: Request, call_next):
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
     if request.url.path.startswith("/static/"):
         response.headers.setdefault("Cache-Control", "public, max-age=3600")
+    elif request.url.path == "/":
+        response.headers.setdefault("Cache-Control", "no-cache, must-revalidate")
     return response
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
