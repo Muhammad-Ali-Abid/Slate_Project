@@ -6181,29 +6181,29 @@ const app = {
   },
 
   async launchProctoredQuiz(quizId) {
+    const overlay = document.getElementById('proctored-quiz-overlay');
+    if (overlay) {
+      overlay.style.display = 'block';
+      overlay.innerHTML = `<div style="display:flex;flex-direction:column;align-items:center;justify-content:center;height:100vh;color:#F8FAFC;font-family:system-ui,sans-serif;"><h2 style="margin-bottom:8px;">Entering Proctored Fullscreen Mode...</h2><p style="color:#94A3B8;font-size:13.5px;">Preparing your timed quiz window. Do not switch tabs or exit fullscreen.</p></div>`;
+      if (overlay.requestFullscreen) {
+        overlay.requestFullscreen().catch(() => {});
+      }
+    }
     try {
       const res = await fetch(`/api/quizzes/${quizId}/start`, { method: 'POST' });
       const quizData = await res.json();
       if (!res.ok) {
+        if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {});
+        if (overlay) { overlay.style.display = 'none'; overlay.innerHTML = ''; }
         this.showToast(quizData.detail || 'Cannot start quiz right now.', 'error');
         return;
       }
 
       const token = localStorage.getItem('slate_token') || '';
-      const w = window.screen.availWidth || 1920;
-      const h = window.screen.availHeight || 1080;
-      const win = window.open('', `slate_quiz_${quizId}`, `popup=yes,width=${w},height=${h},left=0,top=0,menubar=no,toolbar=no,location=no,status=no,scrollbars=yes`);
-
-      if (win && !win.closed) {
-        this._renderProctoredQuizDocument(win, win.document, quizData, token, true);
-      } else {
-        this.showToast('Popup blocked — launching locked fullscreen quiz overlay.', 'warning');
-        const overlay = document.getElementById('proctored-quiz-overlay');
-        overlay.style.display = 'block';
-        if (overlay.requestFullscreen) overlay.requestFullscreen().catch(() => {});
-        this._mountProctoredOverlay(overlay, quizData, token);
-      }
+      this._mountProctoredOverlay(overlay, quizData, token);
     } catch (err) {
+      if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {});
+      if (overlay) { overlay.style.display = 'none'; overlay.innerHTML = ''; }
       this.showToast('Failed to start proctored quiz.', 'error');
     }
   },
@@ -6420,10 +6420,45 @@ ${inner}
   },
 
   _mountProctoredOverlay(overlay, quizData, token) {
-    overlay.innerHTML = this._buildProctoredQuizInnerHtml(quizData, token);
+    overlay.innerHTML = this._buildProctoredQuizInnerHtml(quizData, token) + `
+      <div id="pq-fs-lock" style="display:none;position:fixed;inset:0;z-index:9999;background:rgba(15,23,42,0.97);backdrop-filter:blur(8px);flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px;color:#F8FAFC;">
+        <h2 style="margin-bottom:8px;">Fullscreen Required</h2>
+        <p style="color:#94A3B8;max-width:460px;margin-bottom:18px;font-size:13.5px;">This quiz must stay in fullscreen mode so the window cannot be minimized or switched. Click below to resume.</p>
+        <button type="button" id="pq-fs-resume-btn" style="background:#2563EB;color:#fff;border:none;padding:12px 24px;border-radius:8px;font-size:14px;font-weight:700;cursor:pointer;">Enter Fullscreen &amp; Continue</button>
+      </div>
+    `;
     let remaining = quizData.remaining_seconds;
     let submitted = false;
     let lastStrikeAt = 0;
+    const launchedAt = Date.now();
+    let pickingFileUntil = 0;
+
+    const fsLock = overlay.querySelector('#pq-fs-lock');
+    const syncFsLock = () => {
+      if (!fsLock || submitted) return;
+      const inFs = Boolean(document.fullscreenElement);
+      fsLock.style.display = inFs ? 'none' : 'flex';
+    };
+    const enterFullscreen = () => {
+      if (!document.fullscreenElement && overlay.requestFullscreen) {
+        overlay.requestFullscreen().then(syncFsLock).catch(() => {});
+      } else {
+        syncFsLock();
+      }
+    };
+    overlay.querySelector('#pq-fs-resume-btn')?.addEventListener('click', enterFullscreen);
+    syncFsLock();
+
+    const fileInput = overlay.querySelector('#pq-file-upload');
+    if (fileInput) {
+      fileInput.addEventListener('click', () => {
+        pickingFileUntil = Date.now() + 20000;
+      });
+      fileInput.addEventListener('change', () => {
+        pickingFileUntil = 0;
+        setTimeout(enterFullscreen, 150);
+      });
+    }
 
     const collectAnswers = () => {
       const ans = {};
@@ -6442,7 +6477,7 @@ ${inner}
       cleanupListeners.push(() => target.removeEventListener(ev, fn, cap));
     };
 
-    const submitQuiz = async (isAuto) => {
+    const submitQuiz = async (isAuto, autoReason = '') => {
       if (submitted) return;
       submitted = true;
       cleanupListeners.forEach(fn => fn());
@@ -6456,14 +6491,20 @@ ${inner}
       if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {});
       overlay.style.display = 'none';
       overlay.innerHTML = '';
-      this.showToast(data.message || 'Quiz submitted!', 'success');
+      if (isAuto && autoReason) {
+        this.showToast(`Quiz auto-submitted (${autoReason}).`, 'warning');
+      } else {
+        this.showToast(data.message || 'Quiz submitted!', 'success');
+      }
       await this.loadQuizzes();
     };
 
     const recordStrike = async (reason) => {
       if (submitted) return;
       const now = Date.now();
-      if (now - lastStrikeAt < 1200) return;
+      if (now - launchedAt < 2500) return;
+      if (now < pickingFileUntil && (reason === 'window_blur' || reason === 'fullscreen_exit')) return;
+      if (now - lastStrikeAt < 1500) return;
       lastStrikeAt = now;
       const banner = overlay.querySelector('#pq-warning-banner');
       if (banner) {
@@ -6477,12 +6518,10 @@ ${inner}
       const data = await res.json().catch(() => ({}));
       const sb = overlay.querySelector('#pq-strikes-badge');
       if (sb) sb.textContent = `Strikes: ${data.violation_count || 0} / ${quizData.max_violations}`;
-      if (data.auto_submitted) await submitQuiz(true);
+      if (data.auto_submitted) await submitQuiz(true, `max strikes reached: ${reason}`);
     };
 
-    overlay.querySelector('#pq-fullscreen-btn')?.addEventListener('click', () => {
-      if (overlay.requestFullscreen) overlay.requestFullscreen().catch(() => {});
-    });
+    overlay.querySelector('#pq-fullscreen-btn')?.addEventListener('click', enterFullscreen);
     ['copy', 'cut', 'paste', 'contextmenu', 'dragstart'].forEach(ev => {
       addListener(overlay, ev, e => {
         e.preventDefault();
@@ -6499,7 +6538,10 @@ ${inner}
     }, true);
     addListener(document, 'visibilitychange', () => { if (document.hidden) recordStrike('tab_switch'); });
     addListener(window, 'blur', () => recordStrike('window_blur'));
-    addListener(document, 'fullscreenchange', () => { if (!document.fullscreenElement && !submitted) recordStrike('fullscreen_exit'); });
+    addListener(document, 'fullscreenchange', () => {
+      syncFsLock();
+      if (!document.fullscreenElement && !submitted) recordStrike('fullscreen_exit');
+    });
 
     overlay.querySelector('#pq-form')?.addEventListener('submit', e => {
       e.preventDefault();
