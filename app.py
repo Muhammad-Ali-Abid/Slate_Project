@@ -3697,6 +3697,13 @@ def _parse_quiz_dt_preserve_tz(dt_str: str, default_tz: timezone = APP_DEFAULT_T
     return dt
 
 
+def _to_quiz_db_ts(dt: datetime) -> str:
+    """Store naive timestamp in APP_DEFAULT_TZ (UTC+5) so Postgres TIMESTAMP never drops offsets."""
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=APP_DEFAULT_TZ)
+    return dt.astimezone(APP_DEFAULT_TZ).strftime("%Y-%m-%d %H:%M:%S")
+
+
 def _format_quiz_dt_for_api(dt_str: str) -> str:
     """Return an ISO-8601 string with timezone offset so clients render in local time."""
     try:
@@ -3894,7 +3901,7 @@ async def create_quiz(
     """, (
         course_id, user["id"], title.strip(), instructions.strip(), quiz_type,
         json.dumps(parsed_qs), attachment_file, attachment_filename,
-        st_dt.isoformat(), en_dt.isoformat(),
+        _to_quiz_db_ts(st_dt), _to_quiz_db_ts(en_dt),
         duration_minutes, total_marks, max(1, min(10, max_violations)), json.dumps(opts)
     ))
     quiz_id = cursor.lastrowid
@@ -3983,7 +3990,7 @@ def start_quiz_attempt(quiz_id: int, user: dict = Depends(require_role(["student
         if now >= exp_dt:
             cursor.execute(
                 "UPDATE quiz_attempts SET status = 'auto_submitted', submitted_at = ? WHERE id = ?",
-                (now.isoformat(), attempt["id"])
+                (_to_quiz_db_ts(now), attempt["id"])
             )
             conn.commit()
             conn.close()
@@ -3996,7 +4003,7 @@ def start_quiz_attempt(quiz_id: int, user: dict = Depends(require_role(["student
         cursor.execute("""
             INSERT INTO quiz_attempts (quiz_id, student_id, started_at, expires_at, status)
             VALUES (?, ?, ?, ?, 'in_progress')
-        """, (quiz_id, user["id"], now.isoformat(), exp_dt.isoformat()))
+        """, (quiz_id, user["id"], _to_quiz_db_ts(now), _to_quiz_db_ts(exp_dt)))
         attempt_id = cursor.lastrowid
         conn.commit()
         remaining_seconds = max(1, int((exp_dt - now).total_seconds()))
@@ -4072,7 +4079,7 @@ def log_quiz_violation(
         logs = json.loads(attempt["violation_log_json"] or "[]")
     except Exception:
         logs = []
-    logs.append({"reason": reason[:60], "at": _quiz_utc_now().isoformat()})
+    logs.append({"reason": reason[:60], "at": _to_quiz_db_ts(_quiz_utc_now())})
     new_count = (attempt["violation_count"] or 0) + 1
     max_v = quiz["max_violations"] or 3
     auto_submit = new_count >= max_v
@@ -4089,7 +4096,7 @@ def log_quiz_violation(
             SET violation_count = ?, violation_log_json = ?, answers_json = ?,
                 score = COALESCE(?, score), status = 'auto_submitted', submitted_at = ?
             WHERE id = ?
-        """, (new_count, json.dumps(logs), answers_json, auto_score, _quiz_utc_now().isoformat(), attempt["id"]))
+        """, (new_count, json.dumps(logs), answers_json, auto_score, _to_quiz_db_ts(_quiz_utc_now()), attempt["id"]))
     else:
         cursor.execute("""
             UPDATE quiz_attempts SET violation_count = ?, violation_log_json = ? WHERE id = ?
@@ -4159,7 +4166,7 @@ async def submit_quiz_attempt(
         SET answers_json = ?, stored_file = ?, file_name = ?,
             score = ?, status = ?, submitted_at = ?
         WHERE id = ?
-    """, (answers_json, stored_file, file_name, auto_score, final_status, now.isoformat(), attempt["id"]))
+    """, (answers_json, stored_file, file_name, auto_score, final_status, _to_quiz_db_ts(now), attempt["id"]))
     conn.commit()
     conn.close()
     show_score = opts["show_instant_result"] and auto_score is not None and not has_manual
@@ -4233,6 +4240,107 @@ def grade_quiz_attempt(
     conn.commit()
     conn.close()
     return {"success": True, "message": "Quiz grade saved."}
+
+
+@app.post("/api/quizzes/{quiz_id}/reopen")
+def reopen_quiz_for_missed(
+    quiz_id: int,
+    end_time: str = Form(...),
+    start_time: Optional[str] = Form(None),
+    tz_offset_minutes: Optional[int] = Form(None),
+    reset_incomplete: bool = Form(True),
+    user: dict = Depends(require_role(["teacher", "hod", "admin"]))
+):
+    client_tz = timezone(timedelta(minutes=int(tz_offset_minutes))) if tz_offset_minutes is not None else APP_DEFAULT_TZ
+    conn = database.get_db()
+    cursor = conn.cursor()
+    cursor.execute("""
+        SELECT q.id, q.title, q.course_id, q.teacher_id, q.start_time, q.end_time,
+               c.teacher_id AS course_teacher_id
+        FROM quizzes q
+        JOIN courses c ON q.course_id = c.id
+        WHERE q.id = ?
+    """, (quiz_id,))
+    quiz = cursor.fetchone()
+    if not quiz:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Quiz not found.")
+    if user["role"] == "teacher" and quiz["teacher_id"] != user["id"] and quiz["course_teacher_id"] != user["id"]:
+        conn.close()
+        raise HTTPException(status_code=403, detail="Unauthorized: You can only reopen your own quizzes.")
+
+    try:
+        en_dt = _parse_quiz_dt_preserve_tz(end_time, default_tz=client_tz)
+        st_dt = _parse_quiz_dt_preserve_tz(start_time, default_tz=client_tz) if start_time and start_time.strip() else _parse_quiz_dt_preserve_tz(str(quiz["start_time"]), default_tz=client_tz)
+    except Exception:
+        conn.close()
+        raise HTTPException(status_code=400, detail="Invalid date/time format.")
+
+    now_utc = _quiz_utc_now()
+    if en_dt.astimezone(timezone.utc) <= now_utc:
+        conn.close()
+        raise HTTPException(status_code=400, detail="New closing time must be in the future.")
+    if en_dt.astimezone(timezone.utc) <= st_dt.astimezone(timezone.utc):
+        conn.close()
+        raise HTTPException(status_code=400, detail="Closing time must be after start time.")
+
+    cursor.execute(
+        "UPDATE quizzes SET start_time = ?, end_time = ? WHERE id = ?",
+        (_to_quiz_db_ts(st_dt), _to_quiz_db_ts(en_dt), quiz_id)
+    )
+
+    if reset_incomplete:
+        cursor.execute(
+            "DELETE FROM quiz_attempts WHERE quiz_id = ? AND status = 'in_progress'",
+            (quiz_id,)
+        )
+
+    cursor.execute("""
+        SELECT COUNT(*) AS cnt
+        FROM enrollments e
+        WHERE e.course_id = ?
+          AND NOT EXISTS (
+              SELECT 1 FROM quiz_attempts qa
+              WHERE qa.quiz_id = ? AND qa.student_id = e.student_id AND qa.status != 'in_progress'
+          )
+    """, (quiz["course_id"], quiz_id))
+    missed_count = cursor.fetchone()["cnt"]
+
+    conn.commit()
+    conn.close()
+    return {
+        "success": True,
+        "missed_count": missed_count,
+        "message": f"Quiz '{quiz['title']}' reopened until {en_dt.strftime('%Y-%m-%d %H:%M')}. {missed_count} student(s) who missed it can now attempt it."
+    }
+
+
+@app.post("/api/quizzes/attempts/{attempt_id}/reopen")
+def reopen_single_quiz_attempt(attempt_id: int, user: dict = Depends(require_role(["teacher", "hod", "admin"]))):
+    conn = database.get_db()
+    cursor = conn.cursor()
+    cursor.execute("""
+        SELECT qa.id, qa.quiz_id, qa.student_id, q.end_time, q.teacher_id, c.teacher_id AS course_teacher_id
+        FROM quiz_attempts qa
+        JOIN quizzes q ON qa.quiz_id = q.id
+        JOIN courses c ON q.course_id = c.id
+        WHERE qa.id = ?
+    """, (attempt_id,))
+    att = cursor.fetchone()
+    if not att:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Quiz attempt not found.")
+    if user["role"] == "teacher" and att["teacher_id"] != user["id"] and att["course_teacher_id"] != user["id"]:
+        conn.close()
+        raise HTTPException(status_code=403, detail="Unauthorized: You can only reopen attempts for your own quizzes.")
+
+    cursor.execute("DELETE FROM quiz_attempts WHERE id = ?", (attempt_id,))
+    conn.commit()
+    conn.close()
+
+    window_closed = _quiz_utc_now() > _parse_quiz_dt(str(att["end_time"]))
+    msg = "Student attempt reset. " + ("Note: the quiz window is currently closed — click 'Reopen Quiz' to extend the window so they can enter." if window_closed else "The student can now retake the quiz.")
+    return {"success": True, "window_closed": window_closed, "message": msg}
 
 
 @app.get("/api/quizzes/attempts/{attempt_id}/file")

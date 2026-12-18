@@ -5826,10 +5826,17 @@ const app = {
 
         let actionHtml = '';
         if (isStaff) {
+          const reopenLabel = q.window_status === 'closed' ? 'Reopen for Missed' : 'Extend Window';
+          const reopenBtnClass = q.window_status === 'closed' ? 'btn-primary' : 'btn-secondary';
           actionHtml = `
-            <button class="btn btn-accent" style="padding: 7px 14px; font-size: 12.5px;" onclick="app.openQuizSubmissions(${q.id})">
-              View Attempts &amp; Grade (${q.attempt_count || 0})
-            </button>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;">
+              <button class="btn ${reopenBtnClass}" style="padding: 7px 14px; font-size: 12.5px;" onclick="app.openReopenQuizModal(${q.id})">
+                ${reopenLabel}
+              </button>
+              <button class="btn btn-accent" style="padding: 7px 14px; font-size: 12.5px;" onclick="app.openQuizSubmissions(${q.id})">
+                View Attempts &amp; Grade (${q.attempt_count || 0})
+              </button>
+            </div>
           `;
         } else {
           const attStatus = q.attempt_status;
@@ -6077,9 +6084,10 @@ const app = {
                     ${r.file_name ? `<div style="margin-top:4px;"><a href="/api/quizzes/attempts/${r.id}/file${tokenQ}" target="_blank" class="btn btn-secondary" style="padding:3px 8px;font-size:11px;">Download ${this.escapeHtml(r.file_name)}</a></div>` : ''}
                   </td>
                   <td>
-                    <div style="display:flex;gap:6px;align-items:center;">
+                    <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
                       <input type="number" step="0.5" id="qgrade-score-${r.id}" class="form-input" style="width:74px;padding:4px 6px;" value="${r.score ?? ''}" placeholder="Marks">
                       <button class="btn btn-accent" style="padding:4px 10px;font-size:11.5px;" onclick="app.gradeQuizAttempt(${r.id}, ${quizId})">Save</button>
+                      <button class="btn btn-secondary" style="padding:4px 8px;font-size:11px;" title="Reset this student's attempt so they can retake" onclick="app.reopenSingleQuizAttempt(${r.id}, ${quizId})">Reopen</button>
                     </div>
                   </td>
                 </tr>
@@ -6108,6 +6116,67 @@ const app = {
       await this.openQuizSubmissions(quizId);
     } else {
       this.showToast('Failed to save grade.', 'error');
+    }
+  },
+
+  openReopenQuizModal(quizId) {
+    const quiz = (this.quizzesCache || []).find(q => q.id === quizId);
+    document.getElementById('reopen-quiz-id').value = String(quizId);
+    document.getElementById('reopen-quiz-subtitle').textContent = quiz
+      ? `${quiz.course_code} • ${quiz.title}`
+      : 'Extend quiz window for students who missed it';
+    this.setReopenPresetMinutes(60);
+    const resetBox = document.getElementById('reopen-quiz-reset-incomplete');
+    if (resetBox) resetBox.checked = true;
+    document.getElementById('modal-reopen-quiz').style.display = 'flex';
+  },
+
+  setReopenPresetMinutes(mins) {
+    const target = new Date(Date.now() + mins * 60000);
+    const pad = (n) => String(n).padStart(2, '0');
+    const localVal = `${target.getFullYear()}-${pad(target.getMonth() + 1)}-${pad(target.getDate())}T${pad(target.getHours())}:${pad(target.getMinutes())}`;
+    const input = document.getElementById('reopen-quiz-end-time');
+    if (input) input.value = localVal;
+  },
+
+  async handleReopenQuiz(e) {
+    e.preventDefault();
+    const quizId = document.getElementById('reopen-quiz-id').value;
+    const endTime = document.getElementById('reopen-quiz-end-time').value;
+    const resetIncomplete = Boolean(document.getElementById('reopen-quiz-reset-incomplete')?.checked);
+    const fd = new FormData();
+    fd.append('end_time', endTime);
+    fd.append('tz_offset_minutes', String(-new Date().getTimezoneOffset()));
+    fd.append('reset_incomplete', resetIncomplete ? 'true' : 'false');
+
+    try {
+      const res = await fetch(`/api/quizzes/${quizId}/reopen`, { method: 'POST', body: fd });
+      const data = await res.json();
+      if (res.ok) {
+        this.showToast(data.message || 'Quiz reopened successfully.', 'success');
+        this.closeModal('modal-reopen-quiz');
+        await this.loadQuizzes();
+      } else {
+        this.showToast(data.detail || 'Failed to reopen quiz.', 'error');
+      }
+    } catch {
+      this.showToast('Failed to reopen quiz.', 'error');
+    }
+  },
+
+  async reopenSingleQuizAttempt(attemptId, quizId) {
+    try {
+      const res = await fetch(`/api/quizzes/attempts/${attemptId}/reopen`, { method: 'POST' });
+      const data = await res.json();
+      if (res.ok) {
+        this.showToast(data.message || 'Student attempt reset.', data.window_closed ? 'warning' : 'success');
+        await this.openQuizSubmissions(quizId);
+        await this.loadQuizzes();
+      } else {
+        this.showToast(data.detail || 'Failed to reopen student attempt.', 'error');
+      }
+    } catch {
+      this.showToast('Failed to reopen student attempt.', 'error');
     }
   },
 
