@@ -2276,66 +2276,58 @@ def get_student_admit_card_doc(exam_type: str, student_id: Optional[int] = None,
 
     cursor.execute("SELECT * FROM users WHERE id = ?", (target_student_id,))
     student_user = dict(cursor.fetchone())
-
-    cursor.execute("""
-        SELECT a.*, u.full_name, u.identifier, u.department, u.section, u.semester
-        FROM admit_cards a
-        JOIN users u ON a.student_id = u.id
-        WHERE a.student_id = ? AND a.exam_type = ?
-        LIMIT 1
-    """, (target_student_id, exam_type))
-
-    card = cursor.fetchone()
-    if not card:
-        cursor.execute("""
-            SELECT a.*
-            FROM admit_cards a
-            WHERE a.student_id = 1 AND a.exam_type = ?
-            LIMIT 1
-        """, (exam_type,))
-        template_card = cursor.fetchone()
-        card_dict = dict(template_card)
-        card_dict["full_name"] = student_user["full_name"]
-        card_dict["identifier"] = student_user["identifier"]
-        card_dict["department"] = student_user["department"]
-        card_dict["section"] = student_user["section"]
-        card_dict["semester"] = student_user["semester"]
-        card_dict["seat_no"] = f"{'NAB' if exam_type == 'midterm' else 'AUD'}-{target_student_id:03d}"
-    else:
-        card_dict = dict(card)
-
     conn.close()
 
-    try:
-        full_schedule = json.loads(card_dict["schedule_json"])
-    except Exception:
-        full_schedule = []
+    seat_prefix = "NAB" if exam_type == "midterm" else "AUD"
+    seat_no = f"{seat_prefix}-{target_student_id:03d}"
+    base_date = datetime(2026, 12, 22) if exam_type == "midterm" else datetime(2027, 1, 12)
+    slot_time = "09:00 AM - 11:00 AM" if exam_type == "midterm" else "09:00 AM - 12:00 PM"
 
-    included_codes = {s["code"] for s in check["included_subjects"]}
-    subject_map = {s["code"]: s for s in eligibility["subjects"]}
+    def _build_exam_entry(subj: dict, idx: int) -> dict:
+        exam_dt = base_date + timedelta(days=idx * 2)
+        if exam_dt.weekday() == 6:  # Skip Sunday
+            exam_dt += timedelta(days=1)
+        return {
+            "code": subj["code"],
+            "course": subj["title"],
+            "date": exam_dt.strftime("%Y-%m-%d"),
+            "day": exam_dt.strftime("%A"),
+            "time": slot_time,
+            "room": f"{seat_prefix}-10{(idx % 4) + 1}",
+            "seat": seat_no,
+            "attendance_pct": subj["attendance_pct"],
+        }
 
-    filtered_schedule = []
+    included_sorted = sorted(check["included_subjects"], key=lambda s: s["code"])
+    excluded_sorted = sorted(check["excluded_subjects"], key=lambda s: s["code"])
+
+    filtered_schedule = [_build_exam_entry(s, idx) for idx, s in enumerate(included_sorted)]
     excluded_schedule = []
+    for idx, subj in enumerate(excluded_sorted):
+        entry = _build_exam_entry(subj, len(included_sorted) + idx)
+        entry["reason"] = subj["exclusion_reason"] or "Attendance below 75% threshold"
+        excluded_schedule.append(entry)
 
-    for item in full_schedule:
-        code = item.get("code")
-        if code in included_codes:
-            subj = subject_map.get(code)
-            item_copy = dict(item)
-            if subj:
-                item_copy["attendance_pct"] = subj["attendance_pct"]
-            filtered_schedule.append(item_copy)
-        elif code in subject_map:
-            subj = subject_map[code]
-            excluded_item = dict(item)
-            excluded_item["attendance_pct"] = subj["attendance_pct"]
-            excluded_item["reason"] = subj["exclusion_reason"] or "Attendance below 75% threshold"
-            excluded_schedule.append(excluded_item)
-
-    card_dict["schedule"] = filtered_schedule
-    card_dict["excluded_schedule"] = excluded_schedule
-    card_dict["eligibility_meta"] = check
-    card_dict["subjects"] = eligibility["subjects"]
+    card_dict = {
+        "student_id": target_student_id,
+        "exam_type": exam_type,
+        "full_name": student_user["full_name"],
+        "identifier": student_user["identifier"],
+        "department": student_user.get("department") or "Department of Intelligent Systems",
+        "section": student_user.get("section") or "A",
+        "semester": student_user.get("semester") or 5,
+        "exam_center": "Main Academic Block — Department of Intelligent Systems",
+        "seat_no": seat_no,
+        "instructions": (
+            "1. Bring your University Student ID Card and this printed Admit Card to the examination hall.\n"
+            "2. Report at least 15 minutes before the scheduled exam start time.\n"
+            "3. Mobile phones, smartwatches, and unauthorized electronic devices are strictly prohibited."
+        ),
+        "schedule": filtered_schedule,
+        "excluded_schedule": excluded_schedule,
+        "eligibility_meta": check,
+        "subjects": eligibility["subjects"],
+    }
     return card_dict
 
 
@@ -3328,11 +3320,21 @@ def respond_complaint(complaint_id: int, req: ResolveComplaintRequest, user: dic
 # -------------------------------------------------------------
 # 12. OFFICIAL TRANSCRIPT & FEE VOUCHERS
 # -------------------------------------------------------------
+_GRADE_POINTS_MAP = {
+    "A": 4.0, "A-": 3.7, "B+": 3.3, "B": 3.0, "B-": 2.7,
+    "C+": 2.3, "C": 2.0, "C-": 1.7, "D": 1.0, "F": 0.0,
+}
+
+
 @app.get("/api/student/transcript")
 def get_transcript(user: dict = Depends(require_role(["student", "cr"]))):
     student_id = user["id"]
     conn = database.get_db()
     cursor = conn.cursor()
+
+    dept = user.get("department") or "Department of Intelligent Systems"
+    degree_title = f"BS {dept}" if not str(dept).upper().startswith("BS") else dept
+    issue_date = datetime.now().strftime("%Y-%m-%d")
 
     cursor.execute("""
         SELECT t.*, u.full_name, u.identifier, u.department, u.section, u.semester
@@ -3348,21 +3350,92 @@ def get_transcript(user: dict = Depends(require_role(["student", "cr"]))):
         total_credits = 0
         weighted_gpa = 0.0
         for r in rows:
-            courses_list = json.loads(r.get("courses_json") or "[]")
-            records.append({"semester": r["semester_name"], "gpa": r["gpa"], "credits": r["credits_earned"], "courses": courses_list})
-            total_credits += int(r["credits_earned"] or 0)
-            weighted_gpa += float(r["gpa"] or 0) * int(r["credits_earned"] or 0)
+            raw_courses = json.loads(r.get("courses_json") or "[]")
+            norm_courses = []
+            for c in raw_courses:
+                g = str(c.get("grade") or "B+")
+                pts = float(c.get("points") if c.get("points") is not None else _GRADE_POINTS_MAP.get(g, 3.3))
+                norm_courses.append({
+                    "code": c.get("code", ""),
+                    "title": c.get("title", ""),
+                    "credits": int(c.get("credits") or c.get("credit_hours") or 3),
+                    "grade": g,
+                    "points": round(pts, 2),
+                })
+            sem_credits = int(r.get("credits_earned") or sum(x["credits"] for x in norm_courses) or 0)
+            sem_gpa = float(r.get("gpa") or 0)
+            records.append({
+                "semester_name": r["semester_name"],
+                "semester": r["semester_name"],
+                "gpa": round(sem_gpa, 2),
+                "credits": sem_credits,
+                "courses": norm_courses,
+            })
+            total_credits += sem_credits
+            weighted_gpa += sem_gpa * sem_credits
         cgpa = round(weighted_gpa / total_credits, 2) if total_credits > 0 else 3.50
         conn.close()
         return {
             "full_name": user["full_name"],
             "identifier": user["identifier"],
-            "department": user.get("department", "Intelligent Systems"),
+            "department": dept,
+            "degree_title": degree_title,
             "section": user.get("section", "A"),
             "semester": user.get("semester", 5),
             "cgpa": cgpa,
+            "completed_credits": total_credits,
             "total_credits": total_credits,
-            "records": records
+            "issue_date": issue_date,
+            "records": records,
+        }
+
+    # Check published semester results first, then fall back to enrollments
+    cursor.execute("""
+        SELECT sr.semester, sr.academic_year, sr.letter_grade, sr.gpa_points,
+               c.code, c.title, c.credit_hours
+        FROM student_results sr
+        JOIN courses c ON sr.course_id = c.id
+        WHERE sr.student_id = ?
+        ORDER BY sr.semester ASC, c.code ASC
+    """, (student_id,))
+    res_rows = [dict(r) for r in cursor.fetchall()]
+
+    if res_rows:
+        conn.close()
+        grouped = {}
+        for r in res_rows:
+            sem_num = r.get("semester") or user.get("semester", 5)
+            yr = r.get("academic_year") or "2026"
+            key = f"Semester {sem_num} ({yr})"
+            grouped.setdefault(key, []).append({
+                "code": r["code"],
+                "title": r["title"],
+                "credits": int(r.get("credit_hours") or 3),
+                "grade": r.get("letter_grade") or "B",
+                "points": round(float(r.get("gpa_points") if r.get("gpa_points") is not None else _GRADE_POINTS_MAP.get(str(r.get("letter_grade")), 3.0)), 2),
+            })
+        records = []
+        total_credits = 0
+        weighted_pts = 0.0
+        for sem_name, clist in grouped.items():
+            sc = sum(c["credits"] for c in clist)
+            sgpa = round(sum(c["points"] * c["credits"] for c in clist) / sc, 2) if sc else 0.0
+            records.append({"semester_name": sem_name, "semester": sem_name, "gpa": sgpa, "credits": sc, "courses": clist})
+            total_credits += sc
+            weighted_pts += sgpa * sc
+        cgpa = round(weighted_pts / total_credits, 2) if total_credits else 0.0
+        return {
+            "full_name": user["full_name"],
+            "identifier": user["identifier"],
+            "department": dept,
+            "degree_title": degree_title,
+            "section": user.get("section", "A"),
+            "semester": user.get("semester", 5),
+            "cgpa": cgpa,
+            "completed_credits": total_credits,
+            "total_credits": total_credits,
+            "issue_date": issue_date,
+            "records": records,
         }
 
     # Dynamically compute transcript from enrolled courses
@@ -3371,24 +3444,48 @@ def get_transcript(user: dict = Depends(require_role(["student", "cr"]))):
         FROM enrollments e
         JOIN courses c ON e.course_id = c.id
         WHERE e.student_id = ?
+        ORDER BY c.code ASC
     """, (student_id,))
     enr_rows = [dict(r) for r in cursor.fetchall()]
     conn.close()
-    credits_earned = sum(int(x.get("credit_hours") or 3) for x in enr_rows)
+
+    courses_list = []
+    credits_earned = 0
+    weighted_pts = 0.0
+    for c in enr_rows:
+        ch = int(c.get("credit_hours") or 3)
+        g = c.get("grade") or "In Progress"
+        pts = _GRADE_POINTS_MAP.get(str(g), 3.3)
+        courses_list.append({
+            "code": c["code"],
+            "title": c["title"],
+            "credits": ch,
+            "grade": g,
+            "points": round(pts, 2),
+        })
+        credits_earned += ch
+        weighted_pts += pts * ch
+
+    computed_gpa = round(weighted_pts / credits_earned, 2) if credits_earned > 0 else 3.45
+    sem_label = f"Semester {user.get('semester', 5)} (Current)"
     return {
         "full_name": user["full_name"],
         "identifier": user["identifier"],
-        "department": user.get("department", "Intelligent Systems"),
+        "department": dept,
+        "degree_title": degree_title,
         "section": user.get("section", "A"),
         "semester": user.get("semester", 5),
-        "cgpa": 3.45,
-        "total_credits": credits_earned or 15,
+        "cgpa": computed_gpa,
+        "completed_credits": credits_earned,
+        "total_credits": credits_earned,
+        "issue_date": issue_date,
         "records": [{
-            "semester": f"Semester {user.get('semester', 5)} (Current)",
-            "gpa": 3.45,
-            "credits": credits_earned or 15,
-            "courses": [{"code": c["code"], "title": c["title"], "credits": c["credit_hours"], "grade": c["grade"]} for c in enr_rows]
-        }]
+            "semester_name": sem_label,
+            "semester": sem_label,
+            "gpa": computed_gpa,
+            "credits": credits_earned,
+            "courses": courses_list,
+        }],
     }
 
 @app.get("/api/student/fee-voucher")

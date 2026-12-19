@@ -3237,6 +3237,11 @@ const app = {
 
       // Render Official Document (containing strictly attendance-eligible subjects!)
       const docRes = await fetch(`/api/admit-card/student/${examType}`);
+      if (!docRes.ok) {
+        const errData = await docRes.json().catch(() => ({}));
+        docContainer.innerHTML = `<div style="padding:32px;text-align:center;color:var(--danger);">${this.escapeHtml(errData.detail || 'Unable to load admit card document.')}</div>`;
+        return;
+      }
       const card = await docRes.json();
       const excludedNotice = (card.excluded_schedule && card.excluded_schedule.length > 0)
         ? `
@@ -3693,11 +3698,22 @@ const app = {
   },
 
   async loadTranscript() {
-    const res = await fetch('/api/student/transcript');
-    const trans = await res.json();
     const container = document.getElementById('transcript-container');
+    if (!container) return;
+    try {
+      const res = await fetch('/api/student/transcript');
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        container.innerHTML = `<div style="padding:32px;text-align:center;color:var(--danger);">${this.escapeHtml(errData.detail || 'Failed to load official transcript.')}</div>`;
+        return;
+      }
+      const trans = await res.json();
+      const degreeTitle = trans.degree_title || trans.department || 'BS Intelligent Systems';
+      const completedCredits = trans.completed_credits ?? trans.total_credits ?? 0;
+      const issueDate = trans.issue_date || new Date().toISOString().slice(0, 10);
+      const records = Array.isArray(trans.records) ? trans.records : [];
 
-    container.innerHTML = `
+      container.innerHTML = `
       <div class="doc-header">
         <div style="font-size: 20px; font-weight: bold; color: #1E293B; letter-spacing: 1px;">SLATE</div>
         <div style="font-size: 13px; font-weight: 600; color: #475569;">OFFICE OF THE REGISTRAR</div>
@@ -3706,22 +3722,22 @@ const app = {
 
       <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 20px; font-size: 12.5px;">
         <div>
-          <div><strong>Student Name:</strong> ${trans.full_name}</div>
-          <div><strong>Roll Number:</strong> ${trans.identifier}</div>
-          <div><strong>Program:</strong> ${trans.degree_title}</div>
+          <div><strong>Student Name:</strong> ${this.escapeHtml(trans.full_name)}</div>
+          <div><strong>Roll Number:</strong> ${this.escapeHtml(trans.identifier)}</div>
+          <div><strong>Program:</strong> ${this.escapeHtml(degreeTitle)}</div>
         </div>
         <div>
-          <div><strong>Cumulative GPA (CGPA):</strong> <strong style="font-size: 15px; color: #2563EB;">${trans.cgpa} / 4.00</strong></div>
-          <div><strong>Total Credits Completed:</strong> ${trans.completed_credits} CH</div>
-          <div><strong>Issue Date:</strong> ${trans.issue_date}</div>
+          <div><strong>Cumulative GPA (CGPA):</strong> <strong style="font-size: 15px; color: #2563EB;">${Number(trans.cgpa ?? 0).toFixed(2)} / 4.00</strong></div>
+          <div><strong>Total Credits Completed:</strong> ${completedCredits} CH</div>
+          <div><strong>Issue Date:</strong> ${this.escapeHtml(issueDate)}</div>
         </div>
       </div>
 
-      ${trans.records.map(sem => `
+      ${records.map(sem => `
         <div style="margin-bottom: 14px;">
           <div style="display: flex; justify-content: space-between; background: #E2E8F0; padding: 5px 8px; font-weight: bold; font-size: 12px;">
-            <span>${sem.semester_name}</span>
-            <span>SGPA: ${sem.gpa}</span>
+            <span>${this.escapeHtml(sem.semester_name || sem.semester || 'Current Semester')}</span>
+            <span>SGPA: ${Number(sem.gpa ?? 0).toFixed(2)}</span>
           </div>
           <table style="margin: 0; border-top: none;">
             <thead>
@@ -3734,13 +3750,13 @@ const app = {
               </tr>
             </thead>
             <tbody>
-              ${sem.courses.map(c => `
+              ${(sem.courses || []).map(c => `
                 <tr>
-                  <td><strong>${c.code}</strong></td>
-                  <td>${c.title}</td>
-                  <td>${c.credits}</td>
-                  <td><strong>${c.grade}</strong></td>
-                  <td>${c.points.toFixed(1)}</td>
+                  <td><strong>${this.escapeHtml(c.code)}</strong></td>
+                  <td>${this.escapeHtml(c.title)}</td>
+                  <td>${c.credits ?? 3}</td>
+                  <td><strong>${this.escapeHtml(c.grade || '—')}</strong></td>
+                  <td>${Number(c.points ?? 0).toFixed(1)}</td>
                 </tr>
               `).join('')}
             </tbody>
@@ -3759,6 +3775,9 @@ const app = {
         </div>
       </div>
     `;
+    } catch (err) {
+      container.innerHTML = `<div style="padding:32px;text-align:center;color:var(--danger);">Failed to render official transcript.</div>`;
+    }
   },
 
   async loadFees() {
