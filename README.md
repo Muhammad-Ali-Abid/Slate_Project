@@ -25,7 +25,7 @@ Slate enforces strict token-based authentication (`Bearer` / `slate_token`) acro
 - **Scheduled Online Proctored Quizzes**:
   - Teachers can schedule timed quizzes in **MCQs**, **Short Answer**, **File Upload**, or **Mixed** formats (with optional question paper attachment) and granular checkboxes to control exactly which student capabilities are enabled (MCQs, short answers, optional/mandatory file upload, question shuffling, instant score display, and paper viewing).
   - Students can only attempt quizzes within the scheduled window in a **dedicated fullscreen anti-cheat window** that blocks copy/cut/paste, right-click, `PrintScreen`/`F12`/DevTools/screenshot shortcuts, tracks tab switches, window blur, and fullscreen exits, watermarks the screen, and auto-submits when time expires or maximum strikes are reached.
-  - Automatic grading for MCQs and instructor grading + proctoring log review for file/short-answer submissions.
+  - Automatic grading for MCQs, instructor grading + proctoring log review for file/short-answer submissions, and **Reopen for Missed Students** / per-attempt reset controls for faculty.
 - **Weighted Result Upload, Auto-Grading & Paper Review Applications**:
   - Teachers, HODs, and Admins can configure per-course assessment components (Quizzes, Assignments, Midterm, Final Exam, Labs) with total marks and weightages strictly validated to equal **100%**, enter student marks, and automatically compute weighted percentages, letter grades (`A`–`F`), and GPA.
   - Students can filter current and previous semester results by **Semester** (`1st`–`8th`) and **Year**, view component-wise breakdowns and SGPA/CGPA, and auto-generate a formal **Paper Review Application** forwarded directly to the **HOD** for approval or rejection.

@@ -1,76 +1,164 @@
-\documentclass[tikz,border=14pt]{standalone}
+\documentclass[tikz,border=16pt]{standalone}
 \usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
 \usepackage{tikz}
-\usetikzlibrary{arrows.meta,positioning,shapes.geometric,fit,backgrounds,shadows}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,shapes.misc,fit,backgrounds,shadows,calc}
 
 \begin{document}
 \begin{tikzpicture}[
-    font=\sffamily\small,
+    font=\rmfamily\small,
     >=Stealth,
-    node distance=12mm and 16mm,
-    box/.style={
-        rectangle, rounded corners=6pt, draw=#1!70!black, fill=#1!10,
-        thick, align=center, minimum width=34mm, minimum height=11mm,
-        drop shadow={opacity=0.14}
+    mainbox/.style={
+        rectangle, rounded corners=5pt, draw=black!80, fill=white,
+        thick, align=center, minimum width=33mm, minimum height=12mm,
+        inner sep=5pt, drop shadow={shadow xshift=1pt, shadow yshift=-1pt, opacity=0.14}
     },
-    layer/.style={
-        rectangle, rounded corners=8pt, draw=#1!60!black, dashed, thick,
-        fill=#1!4, inner sep=10pt
+    subbox/.style={
+        rectangle, rounded corners=3pt, draw=black!65, fill=black!16,
+        semithick, align=center, minimum width=33mm, minimum height=7.5mm,
+        inner sep=4pt, font=\rmfamily\footnotesize
     },
-    arrow/.style={->, thick, draw=slate!70!black},
-    biarrow/.style={<->, thick, draw=slate!70!black}
+    apibox/.style={
+        chamfered rectangle, chamfered rectangle xsep=5pt, chamfered rectangle ysep=3pt,
+        draw=black!85, fill=black!72, text=white,
+        semithick, align=center, minimum width=31mm, minimum height=6.5mm,
+        inner sep=3pt, font=\rmfamily\footnotesize
+    },
+    groupbox/.style={
+        rectangle, rounded corners=7pt, draw=black!55, dashed, thick,
+        fill=black!4, inner xsep=9pt, inner ysep=11pt
+    },
+    grouplabel/.style={
+        fill=white, inner xsep=4pt, inner ysep=1pt,
+        font=\rmfamily\footnotesize\scshape, text=black!85
+    },
+    flow/.style={->, line width=1.15pt, draw=black!85, rounded corners=4pt},
+    apicall/.style={->, dashed, semithick, draw=black!75, rounded corners=4pt}
 ]
-\definecolor{slate}{RGB}{30,51,74}
-\definecolor{clientblue}{RGB}{37,99,235}
-\definecolor{apiteal}{RGB}{13,148,136}
-\definecolor{datapurple}{RGB}{124,58,237}
-\definecolor{secamber}{RGB}{217,119,6}
 
-% ---------------- CLIENT LAYER ----------------
-\node[box=clientblue] (spa) {\textbf{Slate Web SPA}\\Dual-Tier Sidebar UI\\(\texttt{templates/index.html})};
-\node[box=clientblue, right=of spa] (webrtc) {\textbf{Live Classroom}\\WebRTC Audio/Video\\+ Host Media Controls};
-\node[box=clientblue, right=of webrtc] (proctor) {\textbf{Proctored Quiz Window}\\Fullscreen Anti-Cheat\\Copy/Tab-Switch Lock};
-\node[box=clientblue, below=8mm of spa] (lscache) {\textbf{Client Cache}\\User-Scoped \texttt{localStorage}\\(TTL 2--3 min)};
+% ============================================================
+% COLUMN 1: USERS & CLIENT
+% ============================================================
+\node[mainbox] (c1_main) {\textbf{5 Institutional Roles}\\(Student, CR, Teacher,\\HOD, Admin)};
+\node[subbox, below=11mm of c1_main] (c1_sub) {Client SPA \& Cache\\(Dual-Tier UI,\\User-Scoped \texttt{localStorage})};
 
+% ============================================================
+% COLUMN 2: AUTH & ACADEMIC HUB
+% ============================================================
+\node[mainbox, right=15mm of c1_main] (c2_main) {\textbf{Auth \& RBAC}\\\textbf{Gateway}};
+\node[subbox, below=5mm of c2_main] (c2_s1) {Bearer Token \& Role Guard};
+\node[subbox, below=3mm of c2_s1] (c2_s2) {Timetable (BSES / BSRAI)};
+\node[subbox, below=3mm of c2_s2] (c2_s3) {Course Modules \& Viewer};
+\node[subbox, below=3mm of c2_s3] (c2_s4) {Attendance \& Eligibility};
+
+% ============================================================
+% COLUMN 3: CLASSROOM & PROCTORING
+% ============================================================
+\node[mainbox, right=15mm of c2_main] (c3_main) {\textbf{Classroom \&}\\\textbf{Proctoring Engine}};
+\node[subbox, below=5mm of c3_main] (c3_s1) {WebRTC Audio / Video\\(Host Media Controls)};
+\node[subbox, below=3mm of c3_s1] (c3_s2) {Scheduled Quiz Window\\(UTC+5 Timezone Sync)};
+\node[subbox, below=3mm of c3_s2] (c3_s3) {Fullscreen Anti-Cheat\\(Strike Auto-Submit)};
+\node[subbox, below=3mm of c3_s3] (c3_s4) {Reopen for Missed\\\& Attempt Reset};
+
+% ============================================================
+% COLUMN 4: AI & EVALUATION
+% ============================================================
+\node[mainbox, right=15mm of c3_main] (c4_main) {\textbf{AI Integrity \&}\\\textbf{Grading Engine}};
+\node[apibox, below=5mm of c4_main] (c4_a1) {PDF / DOCX / TXT Parser};
+\node[apibox, below=2.5mm of c4_a1] (c4_a2) {Perplexity \& Burstiness};
+\node[apibox, below=2.5mm of c4_a2] (c4_a3) {Weighted 100\% Grader};
+\node[subbox, below=3mm of c4_a3] (c4_s1) {AI Content Score (\%)};
+\node[subbox, below=3mm of c4_s1] (c4_s2) {SGPA / CGPA Calculator};
+
+% ============================================================
+% COLUMN 5: OUTPUT & RECORDS
+% ============================================================
+\node[mainbox, right=15mm of c4_main] (c5_main) {\textbf{Output \&}\\\textbf{Academic Records}};
+\node[subbox, below=5mm of c5_main] (c5_s1) {Admit Cards\\(Filtered Slip / PDF)};
+\node[subbox, below=3mm of c5_s1] (c5_s2) {Official Transcripts\\(Semester \& CGPA)};
+\node[subbox, below=3mm of c5_s2] (c5_s3) {HOD Paper Review\\(Forward / Resolve)};
+\node[subbox, below=3mm of c5_s3] (c5_s4) {Fee Ledger \& Challans\\(Export / Print)};
+
+% ============================================================
+% BACKGROUND GROUP BOXES (TOP PIPELINE)
+% ============================================================
 \begin{pgfonlayer}{background}
-    \node[layer=clientblue, fit=(spa)(webrtc)(proctor)(lscache),
-          label={[font=\sffamily\bfseries\small, text=clientblue!80!black]above:Client / Browser Layer (Vanilla JS + CSS + WebRTC)}] (clientlayer) {};
+    \node[groupbox, fit=(c1_main)(c1_sub)] (g1) {};
+    \node[groupbox, fit=(c2_main)(c2_s1)(c2_s2)(c2_s3)(c2_s4)] (g2) {};
+    \node[groupbox, fit=(c3_main)(c3_s1)(c3_s2)(c3_s3)(c3_s4)] (g3) {};
+    \node[groupbox, fit=(c4_main)(c4_a1)(c4_a2)(c4_a3)(c4_s1)(c4_s2)] (g4) {};
+    \node[groupbox, fit=(c5_main)(c5_s1)(c5_s2)(c5_s3)(c5_s4)] (g5) {};
 \end{pgfonlayer}
 
-% ---------------- SECURITY & API LAYER ----------------
-\node[box=secamber, below=36mm of webrtc] (rbac) {\textbf{Auth \& RBAC Middleware}\\Bearer Token Validation\\5 Roles + Security Headers};
-\node[box=apiteal, below=12mm of rbac] (fastapi) {\textbf{FastAPI Core (\texttt{app.py})}\\Courses, Timetable, Results,\\Quizzes, Attendance, HOD Desk};
-\node[box=apiteal, left=of fastapi] (aiengine) {\textbf{AI Integrity Engine}\\(\texttt{ai\_engine.py})\\PDF/DOCX/TXT Detection};
-\node[box=apiteal, right=of fastapi] (pdfgen) {\textbf{ReportLab PDF Engine}\\Admit Cards, Transcripts,\\Paper Review Letters};
+% Top border labels
+\node[grouplabel] at (g1.north) {Users \& Client};
+\node[grouplabel] at (g2.north) {Auth \& Academic};
+\node[grouplabel] at (g3.north) {Live \& Exams};
+\node[grouplabel] at (g4.north) {AI \& Evaluation};
+\node[grouplabel] at (g5.north) {Output};
+
+% ============================================================
+% TITLE
+% ============================================================
+\node[font=\rmfamily\Large] at ($(g3.north) + (0, 11mm)$) {Slate --- System Architecture};
+
+% ============================================================
+% PRIMARY DATA FLOW ARROWS (TOP PIPELINE)
+% ============================================================
+\draw[flow] (c1_main.south) -- (c1_sub.north);
+\draw[flow] (c1_sub.east) -- ++(5.5mm,0) |- (c2_main.west);
+\draw[flow] (c2_s4.east) -- ++(5.5mm,0) |- (c3_main.west);
+\draw[flow] (c3_s4.east) -- ++(5.5mm,0) |- (c4_main.west);
+\draw[flow] (c4_s2.east) -- ++(5.5mm,0) |- (c5_main.west);
+
+% Feedback loop: Paper review / re-evaluation
+\draw[apicall] (c5_s4.south) -- ++(0,-6mm) -| (c4_s2.south);
+\node[font=\rmfamily\scriptsize, fill=white, inner sep=2pt] at ($ (c4_s2.south)!0.5!(c5_s4.south) + (0,-6mm) $) {paper review / re-evaluation};
+
+% ============================================================
+% BOTTOM INFRASTRUCTURE LAYER
+% ============================================================
+% Position infra_fe cleanly below the lowest top group (g4.south)
+\path let \p1 = (g1.west), \p2 = (g4.south) in
+    node[mainbox, minimum width=38mm, minimum height=14mm, anchor=west] (infra_fe) at (\x1 + 3mm, \y2 - 34mm)
+    {\textbf{Frontend SPA}\\(HTML5 / CSS3 / Vanilla JS\\+ WebRTC Client)};
+
+\node[mainbox, minimum width=40mm, minimum height=14mm, right=10mm of infra_fe] (infra_be)
+    {\textbf{FastAPI Backend}\\(\texttt{app.py} Serverless\\Vercel Python Runtime)};
+
+\node[subbox, minimum width=46mm, right=10mm of infra_be] (infra_db) {Neon PostgreSQL (Users, Quizzes, Results)};
+\node[subbox, minimum width=46mm, above=2.5mm of infra_db] (infra_cache) {Redis Cache (Sessions, Timetable, Notices)};
+\node[subbox, minimum width=46mm, below=2.5mm of infra_db] (infra_blob) {Vercel Blob \& ReportLab (PPTX / PDF)};
 
 \begin{pgfonlayer}{background}
-    \node[layer=apiteal, fit=(rbac)(fastapi)(aiengine)(pdfgen),
-          label={[font=\sffamily\bfseries\small, text=apiteal!80!black]above:Serverless Application Layer (Vercel Python / FastAPI)}] (apilayer) {};
+    \node[groupbox, fit=(infra_fe)(infra_be)(infra_cache)(infra_db)(infra_blob), inner ysep=10pt, inner xsep=10pt] (ginfra) {};
 \end{pgfonlayer}
+\node[grouplabel] at (ginfra.south) {Backend \& Storage Infrastructure};
 
-% ---------------- STORAGE & DATA LAYER ----------------
-\node[box=datapurple, below=22mm of fastapi] (neon) {\textbf{Neon PostgreSQL}\\Users, Courses, Enrollments,\\Quizzes, Results, Stored Files};
-\node[box=datapurple, left=of neon] (redis) {\textbf{Redis Cache}\\Sessions, Courses, Timetable,\\Announcements, Teachers};
-\node[box=datapurple, right=of neon] (blob) {\textbf{Vercel Blob Storage}\\Large Lecture Decks (\texttt{.pptx})\\\& Course Media};
+% Infrastructure internal connections
+\draw[flow] (infra_fe.east) -- (infra_be.west);
+\draw[apicall] (infra_be.east) -- ++(4.5mm,0) |- (infra_cache.west);
+\draw[apicall] (infra_be.east) -- (infra_db.west);
+\draw[apicall] (infra_be.east) -- ++(4.5mm,0) |- (infra_blob.west);
 
-\begin{pgfonlayer}{background}
-    \node[layer=datapurple, fit=(neon)(redis)(blob),
-          label={[font=\sffamily\bfseries\small, text=datapurple!80!black]below:Persistence \& Caching Layer}] (datalayer) {};
-\end{pgfonlayer}
+% Dashed API calls from infrastructure up to pipeline (clean non-overlapping orthogonal routing)
+\draw[apicall] ([xshift=-5mm]infra_fe.north) -- ([xshift=-5mm]infra_fe.north |- g1.south);
+\draw[apicall] ([xshift=5mm]infra_fe.north) -- ++(0, 13mm) -| ([xshift=-6mm]g2.south);
+\draw[apicall] ([xshift=-5mm]infra_be.north) -- ++(0, 10mm) -| (g3.south);
+\draw[apicall] ([xshift=5mm]infra_be.north) -- ++(0, 16mm) -| ([xshift=-8mm]g4.south);
 
-% ---------------- CONNECTIONS ----------------
-\draw[biarrow] (spa) -- (lscache);
-\draw[arrow] (spa.south) |- (rbac.west);
-\draw[arrow] (webrtc.south) -- (rbac.north);
-\draw[arrow] (proctor.south) |- (rbac.east);
-
-\draw[arrow] (rbac) -- (fastapi);
-\draw[biarrow] (fastapi) -- (aiengine);
-\draw[biarrow] (fastapi) -- (pdfgen);
-
-\draw[biarrow] (fastapi) -- (neon);
-\draw[biarrow] ([xshift=-8mm]fastapi.south) -- ++(0,-10mm) -| (redis.north);
-\draw[biarrow] ([xshift=8mm]fastapi.south) -- ++(0,-10mm) -| (blob.north);
+% ============================================================
+% LEGEND BOX (BOTTOM RIGHT)
+% ============================================================
+\node[rectangle, rounded corners=4pt, draw=black!65, fill=white, semithick, inner sep=7pt, anchor=east] (legend)
+    at (g5.east |- ginfra.center) {
+    \begin{tabular}{@{}cl@{}}
+        \tikz\draw[flow] (0,0) -- (0.7,0); & \footnotesize Primary data flow \\
+        \tikz\draw[apicall] (0,0) -- (0.7,0); & \footnotesize Internal / API call \\
+        \tikz\node[rectangle, rounded corners=2pt, draw=black!80, fill=white, semithick, minimum width=7mm, minimum height=3.5mm] {}; & \footnotesize Main component \\
+        \tikz\node[rectangle, rounded corners=2pt, draw=black!65, fill=black!16, semithick, minimum width=7mm, minimum height=3.5mm] {}; & \footnotesize Sub-component
+    \end{tabular}
+};
 
 \end{tikzpicture}
 \end{document}
