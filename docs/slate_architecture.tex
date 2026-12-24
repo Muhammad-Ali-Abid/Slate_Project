@@ -1,162 +1,203 @@
-\documentclass[tikz,border=16pt]{standalone}
+\documentclass[tikz,border=18pt]{standalone}
 \usepackage[utf8]{inputenc}
 \usepackage[T1]{fontenc}
 \usepackage{tikz}
-\usetikzlibrary{arrows.meta,positioning,shapes.geometric,shapes.misc,fit,backgrounds,shadows,calc}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds,shadows,calc}
+\usepackage{xcolor}
+
+% --- MODERN SLATE & TEAL PALETTE (60-30-10 Rule) ---
+\definecolor{canvasbg}{HTML}{F8FAFC}     % Slate 50
+\definecolor{layerbg}{HTML}{F1F5F9}      % Slate 100
+\definecolor{boxbg}{HTML}{FFFFFF}        % Pure White
+\definecolor{boxborder}{HTML}{CBD5E1}    % Slate 300
+\definecolor{inkprimary}{HTML}{0F172A}   % Slate 900
+\definecolor{inkmuted}{HTML}{475569}     % Slate 600
+\definecolor{inksubtle}{HTML}{64748B}    % Slate 500
+
+\definecolor{brandblue}{HTML}{2563EB}    % Blue 600 (Client & Gateway Accent)
+\definecolor{brandbluebg}{HTML}{EFF6FF}  % Blue 50
+\definecolor{brandteal}{HTML}{0D9488}    % Teal 600 (Domain Engines Accent)
+\definecolor{brandtealbg}{HTML}{F0FDFA}  % Teal 50
+\definecolor{brandviolet}{HTML}{7C3AED}  % Violet 600 (Storage Accent)
+\definecolor{brandvioletbg}{HTML}{F5F3FF}% Violet 50
+\definecolor{brandamber}{HTML}{D97706}   % Amber 600 (Security Accent)
+\definecolor{brandamberbg}{HTML}{FFFBEB} % Amber 50
 
 \begin{document}
 \begin{tikzpicture}[
-    font=\rmfamily\small,
+    font=\sffamily,
     >=Stealth,
-    mainbox/.style={
-        rectangle, rounded corners=5pt, draw=black!80, fill=white,
-        thick, align=center, minimum width=33mm, minimum height=12mm,
-        inner sep=5pt, drop shadow={shadow xshift=1pt, shadow yshift=-1pt, opacity=0.14}
+    card/.style={
+        rectangle, rounded corners=6pt, draw=boxborder, fill=boxbg,
+        thick, align=center, text=inkprimary, inner sep=8pt,
+        drop shadow={opacity=0.07, shadow xshift=0pt, shadow yshift=-2pt}
     },
-    subbox/.style={
-        rectangle, rounded corners=3pt, draw=black!65, fill=black!16,
-        semithick, align=center, minimum width=33mm, minimum height=7.5mm,
-        inner sep=4pt, font=\rmfamily\footnotesize
+    accentcard/.style 2 args={
+        rectangle, rounded corners=6pt, draw=#1!70, fill=#2,
+        thick, align=center, text=inkprimary, inner sep=8pt,
+        drop shadow={opacity=0.07, shadow xshift=0pt, shadow yshift=-2pt}
     },
-    apibox/.style={
-        chamfered rectangle, chamfered rectangle xsep=5pt, chamfered rectangle ysep=3pt,
-        draw=black!85, fill=black!72, text=white,
-        semithick, align=center, minimum width=31mm, minimum height=6.5mm,
-        inner sep=3pt, font=\rmfamily\footnotesize
+    pill/.style 2 args={
+        rectangle, rounded corners=4pt, draw=#1!55, fill=#2,
+        semithick, align=center, text=#1!85!black,
+        font=\sffamily\scriptsize\bfseries, inner xsep=7pt, inner ysep=3.5pt
     },
-    groupbox/.style={
-        rectangle, rounded corners=7pt, draw=black!55, dashed, thick,
-        fill=black!4, inner xsep=9pt, inner ysep=11pt
+    tier/.style 2 args={
+        rectangle, rounded corners=9pt, draw=#1!35, fill=#2,
+        dashed, thick, inner xsep=12pt, inner ysep=13pt
     },
-    grouplabel/.style={
-        fill=white, inner xsep=4pt, inner ysep=1pt,
-        font=\rmfamily\footnotesize\scshape, text=black!85
+    tierlabel/.style={
+        font=\sffamily\scriptsize\bfseries, text=inkmuted,
+        fill=boxbg, draw=boxborder, rounded corners=3pt,
+        inner xsep=6pt, inner ysep=2pt
     },
-    flow/.style={->, line width=1.15pt, draw=black!85, rounded corners=4pt},
-    apicall/.style={->, dashed, semithick, draw=black!75, rounded corners=4pt}
+    flow/.style={->, line width=1.1pt, draw=inkmuted, rounded corners=5pt},
+    biflow/.style={<->, line width=1.1pt, draw=inkmuted, rounded corners=5pt},
+    edgelabel/.style={font=\sffamily\tiny\bfseries, text=inksubtle, fill=boxbg, inner sep=1.5pt}
 ]
 
 % ============================================================
-% COLUMN 1: USERS & CLIENT
+% TIER 1: CLIENT & ROLE LAYER
 % ============================================================
-\node[mainbox] (c1_main) {\textbf{5 Institutional Roles}\\(Student, CR, Teacher,\\HOD, Admin)};
-\node[subbox, below=11mm of c1_main] (c1_sub) {Client SPA \& Cache\\(Dual-Tier UI,\\User-Scoped \texttt{localStorage})};
+\node[card, minimum width=43mm, minimum height=16mm] (spa)
+    {\textbf{\small Slate Web SPA}\\[2pt]
+     {\scriptsize\color{inkmuted} Dual-Tier Sidebar UI}\\
+     {\scriptsize\color{inksubtle} \texttt{index.html} + \texttt{localStorage} Cache}};
 
-% ============================================================
-% COLUMN 2: AUTH & ACADEMIC HUB
-% ============================================================
-\node[mainbox, right=15mm of c1_main] (c2_main) {\textbf{Auth \& RBAC}\\\textbf{Gateway}};
-\node[subbox, below=5mm of c2_main] (c2_s1) {Bearer Token \& Role Guard};
-\node[subbox, below=3mm of c2_s1] (c2_s2) {Timetable (BSES / BSRAI)};
-\node[subbox, below=3mm of c2_s2] (c2_s3) {Course Modules \& Viewer};
-\node[subbox, below=3mm of c2_s3] (c2_s4) {Attendance \& Eligibility};
+\node[card, minimum width=43mm, minimum height=16mm, right=12mm of spa] (webrtc)
+    {\textbf{\small Live Classroom}\\[2pt]
+     {\scriptsize\color{inkmuted} WebRTC Audio / Video}\\
+     {\scriptsize\color{inksubtle} Host Media \& Chat Controls}};
 
-% ============================================================
-% COLUMN 3: CLASSROOM & PROCTORING
-% ============================================================
-\node[mainbox, right=15mm of c2_main] (c3_main) {\textbf{Classroom \&}\\\textbf{Proctoring Engine}};
-\node[subbox, below=5mm of c3_main] (c3_s1) {WebRTC Audio / Video\\(Host Media Controls)};
-\node[subbox, below=3mm of c3_s1] (c3_s2) {Scheduled Quiz Window\\(UTC+5 Timezone Sync)};
-\node[subbox, below=3mm of c3_s2] (c3_s3) {Fullscreen Anti-Cheat\\(Strike Auto-Submit)};
-\node[subbox, below=3mm of c3_s3] (c3_s4) {Reopen for Missed\\\& Attempt Reset};
+\node[card, minimum width=43mm, minimum height=16mm, right=12mm of webrtc] (proctor)
+    {\textbf{\small Proctored Quiz Overlay}\\[2pt]
+     {\scriptsize\color{inkmuted} Fullscreen Anti-Cheat}\\
+     {\scriptsize\color{inksubtle} Strike Lock \& Auto-Submit}};
 
-% ============================================================
-% COLUMN 4: AI & EVALUATION
-% ============================================================
-\node[mainbox, right=15mm of c3_main] (c4_main) {\textbf{AI Integrity \&}\\\textbf{Grading Engine}};
-\node[apibox, below=5mm of c4_main] (c4_a1) {PDF / DOCX / TXT Parser};
-\node[apibox, below=2.5mm of c4_a1] (c4_a2) {Perplexity \& Burstiness};
-\node[apibox, below=2.5mm of c4_a2] (c4_a3) {Weighted 100\% Grader};
-\node[subbox, below=3mm of c4_a3] (c4_s1) {AI Content Score (\%)};
-\node[subbox, below=3mm of c4_s1] (c4_s2) {SGPA / CGPA Calculator};
-
-% ============================================================
-% COLUMN 5: OUTPUT & RECORDS
-% ============================================================
-\node[mainbox, right=15mm of c4_main] (c5_main) {\textbf{Output \&}\\\textbf{Academic Records}};
-\node[subbox, below=5mm of c5_main] (c5_s1) {Admit Cards\\(Filtered Slip / PDF)};
-\node[subbox, below=3mm of c5_s1] (c5_s2) {Official Transcripts\\(Semester \& CGPA)};
-\node[subbox, below=3mm of c5_s2] (c5_s3) {HOD Paper Review\\(Forward / Resolve)};
-\node[subbox, below=3mm of c5_s3] (c5_s4) {Fee Ledger \& Challans\\(Export / Print)};
-
-% ============================================================
-% BACKGROUND GROUP BOXES (TOP PIPELINE)
-% ============================================================
-\begin{pgfonlayer}{background}
-    \node[groupbox, fit=(c1_main)(c1_sub)] (g1) {};
-    \node[groupbox, fit=(c2_main)(c2_s1)(c2_s2)(c2_s3)(c2_s4)] (g2) {};
-    \node[groupbox, fit=(c3_main)(c3_s1)(c3_s2)(c3_s3)(c3_s4)] (g3) {};
-    \node[groupbox, fit=(c4_main)(c4_a1)(c4_a2)(c4_a3)(c4_s1)(c4_s2)] (g4) {};
-    \node[groupbox, fit=(c5_main)(c5_s1)(c5_s2)(c5_s3)(c5_s4)] (g5) {};
-\end{pgfonlayer}
-
-% Top border labels
-\node[grouplabel] at (g1.north) {Users \& Client};
-\node[grouplabel] at (g2.north) {Auth \& Academic};
-\node[grouplabel] at (g3.north) {Live \& Exams};
-\node[grouplabel] at (g4.north) {AI \& Evaluation};
-\node[grouplabel] at (g5.north) {Output};
-
-% ============================================================
-% TITLE
-% ============================================================
-\node[font=\rmfamily\Large] at ($(g3.north) + (0, 11mm)$) {Slate --- System Architecture};
-
-% ============================================================
-% PRIMARY DATA FLOW ARROWS (TOP PIPELINE)
-% ============================================================
-\draw[flow] (c1_main.south) -- (c1_sub.north);
-\draw[flow] (c1_sub.east) -- ++(5.5mm,0) |- (c2_main.west);
-\draw[flow] (c2_s4.east) -- ++(5.5mm,0) |- (c3_main.west);
-\draw[flow] (c3_s4.east) -- ++(5.5mm,0) |- (c4_main.west);
-\draw[flow] (c4_s2.east) -- ++(5.5mm,0) |- (c5_main.west);
-
-% Feedback loop: Paper review / re-evaluation
-\draw[apicall] (c5_s4.south) -- ++(0,-6mm) -| (c4_s2.south);
-\node[font=\rmfamily\scriptsize, fill=white, inner sep=2pt] at ($ (c4_s2.south)!0.5!(c5_s4.south) + (0,-6mm) $) {paper review / re-evaluation};
-
-% ============================================================
-% BOTTOM INFRASTRUCTURE LAYER
-% ============================================================
-% Position infra_fe cleanly below the lowest top group (g4.south)
-\path let \p1 = (g1.west), \p2 = (g4.south) in
-    node[mainbox, minimum width=38mm, minimum height=14mm, anchor=west] (infra_fe) at (\x1 + 3mm, \y2 - 34mm)
-    {\textbf{Frontend SPA}\\(HTML5 / CSS3 / Vanilla JS\\+ WebRTC Client)};
-
-\node[mainbox, minimum width=40mm, minimum height=14mm, right=10mm of infra_fe] (infra_be)
-    {\textbf{FastAPI Backend}\\(\texttt{app.py} Serverless\\Vercel Python Runtime)};
-
-\node[subbox, minimum width=46mm, right=10mm of infra_be] (infra_db) {Neon PostgreSQL (Users, Quizzes, Results)};
-\node[subbox, minimum width=46mm, above=2.5mm of infra_db] (infra_cache) {Redis Cache (Sessions, Timetable, Notices)};
-\node[subbox, minimum width=46mm, below=2.5mm of infra_db] (infra_blob) {Vercel Blob \& ReportLab (PPTX / PDF)};
+% Role pills above Client cards
+\node[pill={brandblue}{brandbluebg}, above=6mm of webrtc] (r_teacher) {Teacher};
+\node[pill={brandblue}{brandbluebg}, left=5mm of r_teacher] (r_cr) {CR};
+\node[pill={brandblue}{brandbluebg}, left=5mm of r_cr] (r_student) {Student};
+\node[pill={brandblue}{brandbluebg}, right=5mm of r_teacher] (r_hod) {HOD};
+\node[pill={brandblue}{brandbluebg}, right=5mm of r_hod] (r_admin) {Admin};
 
 \begin{pgfonlayer}{background}
-    \node[groupbox, fit=(infra_fe)(infra_be)(infra_cache)(infra_db)(infra_blob), inner ysep=10pt, inner xsep=10pt] (ginfra) {};
+    \node[tier={brandblue}{brandbluebg!45}, fit=(r_student)(r_admin)(spa)(webrtc)(proctor)] (t_client) {};
 \end{pgfonlayer}
-\node[grouplabel] at (ginfra.south) {Backend \& Storage Infrastructure};
-
-% Infrastructure internal connections
-\draw[flow] (infra_fe.east) -- (infra_be.west);
-\draw[apicall] (infra_be.east) -- ++(4.5mm,0) |- (infra_cache.west);
-\draw[apicall] (infra_be.east) -- (infra_db.west);
-\draw[apicall] (infra_be.east) -- ++(4.5mm,0) |- (infra_blob.west);
-
-% Dashed API calls from infrastructure up to pipeline (clean non-overlapping orthogonal routing)
-\draw[apicall] ([xshift=-5mm]infra_fe.north) -- ([xshift=-5mm]infra_fe.north |- g1.south);
-\draw[apicall] ([xshift=5mm]infra_fe.north) -- ++(0, 13mm) -| ([xshift=-6mm]g2.south);
-\draw[apicall] ([xshift=-5mm]infra_be.north) -- ++(0, 10mm) -| (g3.south);
-\draw[apicall] ([xshift=5mm]infra_be.north) -- ++(0, 16mm) -| ([xshift=-8mm]g4.south);
+\node[tierlabel] at (t_client.north) {1. INSTITUTIONAL PERSONAS \& CLIENT LAYER (VANILLA JS / WEBRTC)};
 
 % ============================================================
-% LEGEND BOX (BOTTOM RIGHT)
+% TITLE HEADER
 % ============================================================
-\node[rectangle, rounded corners=4pt, draw=black!65, fill=white, semithick, inner sep=7pt, anchor=east] (legend)
-    at (g5.east |- ginfra.center) {
-    \begin{tabular}{@{}cl@{}}
-        \tikz\draw[flow] (0,0) -- (0.7,0); & \footnotesize Primary data flow \\
-        \tikz\draw[apicall] (0,0) -- (0.7,0); & \footnotesize Internal / API call \\
-        \tikz\node[rectangle, rounded corners=2pt, draw=black!80, fill=white, semithick, minimum width=7mm, minimum height=3.5mm] {}; & \footnotesize Main component \\
-        \tikz\node[rectangle, rounded corners=2pt, draw=black!65, fill=black!16, semithick, minimum width=7mm, minimum height=3.5mm] {}; & \footnotesize Sub-component
+\node[font=\sffamily\Large\bfseries, text=inkprimary] (title) at ([yshift=13mm]t_client.north)
+    {Slate --- System Architecture};
+\node[font=\sffamily\footnotesize, text=inksubtle, below=1.5mm of title]
+    {Department of Intelligent Systems \textbullet{} Serverless FastAPI, Neon PostgreSQL, Redis \& WebRTC};
+
+% ============================================================
+% TIER 2: SECURITY & API GATEWAY
+% ============================================================
+\node[accentcard={brandamber}{brandamberbg}, minimum width=152mm, minimum height=14mm, below=20mm of webrtc] (gateway)
+    {\textbf{\small FastAPI Core \& RBAC Security Gateway} \quad {\scriptsize\color{inkmuted}(\texttt{app.py} \textbullet{} Vercel Python Runtime)}\\[3pt]
+     {\scriptsize\color{inksubtle} Bearer Token Auth \textbullet{} 5-Role Access Guards \textbullet{} Security Headers (\texttt{X-Frame-Options}, \texttt{nosniff}) \textbullet{} \texttt{Cache-Control}}};
+
+\begin{pgfonlayer}{background}
+    \node[tier={brandamber}{brandamberbg!35}, fit=(gateway), inner ysep=10pt] (t_gateway) {};
+\end{pgfonlayer}
+\node[tierlabel, anchor=east] at ([xshift=-6pt]t_gateway.north east) {2. API GATEWAY \& RBAC};
+
+% ============================================================
+% TIER 3: DOMAIN MICRO-ENGINES (4 EQUAL CARDS)
+% ============================================================
+\node[accentcard={brandteal}{brandtealbg}, minimum width=36mm, minimum height=22mm, below=20mm of gateway, xshift=-60mm] (eng_acad)
+    {\textbf{\small Academic Hub}\\[3pt]
+     {\scriptsize\color{inkmuted} Timetable (\texttt{BSES}/\texttt{BSRAI})}\\
+     {\scriptsize\color{inkmuted} Course Modules \& Viewer}\\
+     {\scriptsize\color{inksubtle} Attendance \& Eligibility}};
+
+\node[accentcard={brandteal}{brandtealbg}, minimum width=36mm, minimum height=22mm, right=5.5mm of eng_acad] (eng_quiz)
+    {\textbf{\small Quiz Engine}\\[3pt]
+     {\scriptsize\color{inkmuted} \texttt{UTC+5} Window Sync}\\
+     {\scriptsize\color{inkmuted} MCQ Auto-Grading}\\
+     {\scriptsize\color{inksubtle} Reopen \& Attempt Reset}};
+
+\node[accentcard={brandteal}{brandtealbg}, minimum width=36mm, minimum height=22mm, right=5.5mm of eng_quiz] (eng_ai)
+    {\textbf{\small AI Integrity Engine}\\[3pt]
+     {\scriptsize\color{inkmuted} \texttt{ai\_engine.py}}\\
+     {\scriptsize\color{inkmuted} PDF / DOCX / TXT Parser}\\
+     {\scriptsize\color{inksubtle} Perplexity \& Burstiness}};
+
+\node[accentcard={brandteal}{brandtealbg}, minimum width=36mm, minimum height=22mm, right=5.5mm of eng_ai] (eng_res)
+    {\textbf{\small Results \& Docs}\\[3pt]
+     {\scriptsize\color{inkmuted} 100\% Weighted Grader}\\
+     {\scriptsize\color{inkmuted} HOD Paper Review Desk}\\
+     {\scriptsize\color{inksubtle} ReportLab PDF Slips}};
+
+\begin{pgfonlayer}{background}
+    \node[tier={brandteal}{brandtealbg!40}, fit=(eng_acad)(eng_quiz)(eng_ai)(eng_res)] (t_engines) {};
+\end{pgfonlayer}
+\node[tierlabel] at (t_engines.north) {3. APPLICATION \& AI ENGINES};
+
+% ============================================================
+% TIER 4: PERSISTENCE, CACHING & EXTERNAL SERVICES
+% ============================================================
+\node[accentcard={brandviolet}{brandvioletbg}, minimum width=44mm, minimum height=16mm, below=21mm of eng_quiz, xshift=12mm] (st_pg)
+    {\textbf{\small Neon PostgreSQL}\\[2pt]
+     {\scriptsize\color{inkmuted} Pooled Relational DB}\\
+     {\scriptsize\color{inksubtle} Users, Quizzes, Results, Files}};
+
+\node[accentcard={brandviolet}{brandvioletbg}, minimum width=42mm, minimum height=16mm, left=8mm of st_pg] (st_redis)
+    {\textbf{\small Redis Cache}\\[2pt]
+     {\scriptsize\color{inkmuted} Low-Latency Store}\\
+     {\scriptsize\color{inksubtle} Sessions, Timetable, Notices}};
+
+\node[accentcard={brandviolet}{brandvioletbg}, minimum width=44mm, minimum height=16mm, right=8mm of st_pg] (st_blob)
+    {\textbf{\small Vercel Blob \& SMTP}\\[2pt]
+     {\scriptsize\color{inkmuted} Object Media \& Email}\\
+     {\scriptsize\color{inksubtle} \texttt{.pptx} Decks \& Reset Codes}};
+
+\begin{pgfonlayer}{background}
+    \node[tier={brandviolet}{brandvioletbg!45}, fit=(st_redis)(st_pg)(st_blob)] (t_storage) {};
+\end{pgfonlayer}
+\node[tierlabel] at ([xshift=-31mm]t_storage.north) {4. STORAGE \& CACHE};
+
+% ============================================================
+% ORTHOGONAL CONNECTIONS & PROTOCOL LABELS
+% ============================================================
+% Client -> Gateway
+\draw[flow] (spa.south) -- ++(0,-6mm) -| ([xshift=-22mm]gateway.north)
+    node[pos=0.25, edgelabel] {HTTPS / JSON};
+\draw[flow] (webrtc.south) -- (gateway.north)
+    node[midway, edgelabel] {WSS / REST};
+\draw[flow] (proctor.south) -- ++(0,-6mm) -| ([xshift=22mm]gateway.north)
+    node[pos=0.25, edgelabel] {Proctor Events};
+
+% Gateway -> Engines
+\draw[biflow] ([xshift=-52mm]gateway.south) -- ++(0,-6mm) -| (eng_acad.north);
+\draw[biflow] ([xshift=-28mm]gateway.south) -- ++(0,-6mm) -| ([xshift=-10mm]eng_quiz.north);
+\draw[biflow] ([xshift=28mm]gateway.south) -- ++(0,-6mm) -| ([xshift=10mm]eng_ai.north);
+\draw[biflow] ([xshift=52mm]gateway.south) -- ++(0,-6mm) -| (eng_res.north);
+
+% Engines -> Storage
+\draw[biflow] (eng_acad.south) -- ++(0,-6mm) -| (st_redis.north)
+    node[pos=0.25, edgelabel] {TTL Cache};
+\draw[biflow] (eng_quiz.south) -- ++(0,-6mm) -| ([xshift=-8mm]st_pg.north)
+    node[pos=0.25, edgelabel] {SQL Pool};
+\draw[biflow] (eng_ai.south) -- ++(0,-6mm) -| ([xshift=8mm]st_pg.north)
+    node[pos=0.25, edgelabel] {Integrity Logs};
+\draw[biflow] (eng_res.south) -- ++(0,-6mm) -| ([xshift=-16mm]st_blob.north)
+    node[pos=0.25, edgelabel] {Blob / PDF};
+
+% ============================================================
+% COMPACT FOOTER LEGEND (SINGLE ROW)
+% ============================================================
+\node[card, inner xsep=8pt, inner ysep=5pt, below=8mm of t_storage] (legend) {
+    \begin{tabular}{@{}cl@{\hspace{9pt}}cl@{\hspace{9pt}}cl@{\hspace{9pt}}cl@{\hspace{9pt}}cl@{}}
+        \tikz\draw[flow] (0,0) -- (0.55,0); & \scriptsize Request Flow &
+        \tikz\draw[biflow] (0,0) -- (0.55,0); & \scriptsize Read / Write Sync &
+        \tikz\node[rectangle, rounded corners=2pt, draw=brandamber!70, fill=brandamberbg, semithick, minimum width=4.5mm, minimum height=3mm] {}; & \scriptsize Auth &
+        \tikz\node[rectangle, rounded corners=2pt, draw=brandteal!70, fill=brandtealbg, semithick, minimum width=4.5mm, minimum height=3mm] {}; & \scriptsize Engines &
+        \tikz\node[rectangle, rounded corners=2pt, draw=brandviolet!70, fill=brandvioletbg, semithick, minimum width=4.5mm, minimum height=3mm] {}; & \scriptsize Storage
     \end{tabular}
 };
 
