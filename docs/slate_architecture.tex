@@ -164,13 +164,13 @@
 % ============================================================
 % ORTHOGONAL CONNECTIONS & PROTOCOL LABELS
 % ============================================================
-% Client -> Gateway
-\draw[flow] (spa.south) -- ++(0,-6mm) -| ([xshift=-22mm]gateway.north)
+% Client <-> Gateway (Bidirectional Request / Response & Signaling)
+\draw[biflow] (spa.south) -- ++(0,-6mm) -| ([xshift=-22mm]gateway.north)
     node[pos=0.25, edgelabel] {HTTPS / JSON};
-\draw[flow] (webrtc.south) -- (gateway.north)
+\draw[biflow] (webrtc.south) -- (gateway.north)
     node[midway, edgelabel] {WSS / REST};
-\draw[flow] (proctor.south) -- ++(0,-6mm) -| ([xshift=22mm]gateway.north)
-    node[pos=0.25, edgelabel] {Proctor Events};
+\draw[biflow] (proctor.south) -- ++(0,-6mm) -| ([xshift=22mm]gateway.north)
+    node[pos=0.25, edgelabel] {Proctor Sync};
 
 % Gateway -> Engines
 \draw[biflow] ([xshift=-52mm]gateway.south) -- ++(0,-6mm) -| (eng_acad.north);

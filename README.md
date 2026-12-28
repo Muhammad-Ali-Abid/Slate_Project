@@ -44,7 +44,11 @@ Slate enforces strict token-based authentication (`Bearer` / `slate_token`) acro
 
 ![Slate System Architecture](docs/slate_architecture.png)
 
-The compilable LaTeX/TikZ source for the diagram above is included at [`docs/slate_architecture.tex`](docs/slate_architecture.tex).
+The compilable LaTeX/TikZ source for the 4-tier architecture diagram above is included at [`docs/slate_architecture.tex`](docs/slate_architecture.tex), illustrating the bidirectional communication across:
+1. **Institutional Personas & Client Layer** — 5 role workspaces (`Student`, `CR`, `Teacher`, `HOD`, `Admin`), Dual-Tier Web SPA (`localStorage` TTL cache), WebRTC Live Classroom, and Fullscreen Proctored Quiz Overlay.
+2. **API Gateway & RBAC** — FastAPI core (`app.py`) with `Bearer` token validation, 5-role guards, security headers, and cache-control policies.
+3. **Application & AI Processing Engines** — Academic Hub, Quiz Engine (`UTC+5` window sync & reopen controls), AI Integrity Engine (`ai_engine.py`), and Results & Document Engine (100% weighted grader & ReportLab PDFs).
+4. **Storage & Cache** — Redis cache, Neon PostgreSQL relational pool, and Vercel Blob / SMTP.
 
 ```text
 Project/
